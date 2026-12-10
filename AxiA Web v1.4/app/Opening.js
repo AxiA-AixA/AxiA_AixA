@@ -1,6 +1,7 @@
 "use client";
 
-// The opening film before the map (graph/opening.js draws it), with the library's own references.
+// The opening before the map (graph/opening.js draws it): the library's own references pour out of the
+// AxiA symbol and shove each other apart, then it fades and the map shows through.
 // Shown each time the map page is loaded (a refresh too) (not for people who ask for less motion), and again
 // from Display settings → Play opening. Click, Esc or Skip jumps to the end, where the map shows through.
 //   onLand: the film starts handing over (the map starts fading in); onEnd: the film is gone.
@@ -10,8 +11,8 @@ import { createPortal } from "react-dom";
 import { createOpening } from "./graph/opening";
 import { loadThumb } from "@/lib/graph/thumbs";
 
-const MAX = 200;        // references in the film
-const WAIT_MS = 1600;   // how long to wait for images before it starts anyway
+const MAX = 120;        // references in the shower
+const WAIT_MS = 900;    // how long to wait for images before it starts anyway
 
 export default function Opening({ onLand, onEnd }) {
   const canvasRef = useRef(null), ctl = useRef(null), skipped = useRef(false);
