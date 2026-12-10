@@ -206,17 +206,21 @@ export function createSpace(canvas, s, opts) {
     const linked = new Set();
     if (focus) { linked.add(focus); for (const p of focus.parents ?? []) linked.add(p); for (const it of items) if (it.n.parents?.includes(focus)) linked.add(it.n); }
 
-    // Lines: each reference (and the centre) to its tags.
+    // Lines: each reference (and the centre) to its tags. Straight after the opening they draw
+    // themselves in, out of each tag towards its cards, one after another, over about a second and a half.
     ctx.lineWidth = 1;
+    const grow = intro?.handover ? (now - intro.start) / 1000 : null;
     for (const it of items) {
       for (const par of it.n.parents ?? []) {
         const pt = byNode.get(par);
         if (!pt) continue;
         const hot = focus && (it.n === focus || par === focus);
         const a = Math.min(it.a, pt.a) * (hot ? 0.7 : (it.n === L.centre ? 0.12 : 0.07) * depth((it.P.z + pt.P.z) / 2) * (focus ? 0.45 : 1));
-        if (a < 0.005) continue;
-        ctx.strokeStyle = hot ? `rgba(245,245,247,${a})` : `rgba(255,255,255,${a})`;
-        ctx.beginPath(); ctx.moveTo(it.P.x, it.P.y); ctx.lineTo(pt.P.x, pt.P.y); ctx.stroke();
+        let k = 1;
+        if (grow != null) { const d = 0.1 + 0.8 * rng(it.n.id + "~" + (par.id ?? ""))(); k = easeInOut(clamp01((grow - d) / 0.7)); }
+        if (a * k < 0.005) continue;
+        ctx.strokeStyle = hot ? `rgba(245,245,247,${a * Math.min(1, k * 1.5)})` : `rgba(255,255,255,${a * Math.min(1, k * 1.5)})`;
+        ctx.beginPath(); ctx.moveTo(pt.P.x, pt.P.y); ctx.lineTo(pt.P.x + (it.P.x - pt.P.x) * k, pt.P.y + (it.P.y - pt.P.y) * k); ctx.stroke();
       }
     }
 

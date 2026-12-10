@@ -21,15 +21,15 @@
 
 const LOGO_IN = 0.3;          // s: the symbol appears
 const POUR_AT = 0.28;         // s: the shower starts
-const POUR_S = 1.0;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
-const NEAR = [0.5, 3.0];       // perspective scale of a card: far … near (most are middling, a few come very close)
+const POUR_S = 0.95;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
+const NEAR = [0.6, 2.8];       // perspective scale of a card: far … near (most are middling, a few come very close)
 const TAU = 0.12;             // s: braking time constant (the film's)
-const KICK = [8, 13];         // leaving speed, in card-spacings a second (the generator's)
+const KICK = [7, 11];         // leaving speed, in card-spacings a second (the generator's)
 const GAP = 6;                // px on screen between knocking cards
-const HOME_AFTER = 0.5;       // s after leaving: starts drifting to its place on the map
-const HOME_S = 1.6;           // s: drifting fully in
-const ZOOM_IN = 3.4;            // the camera starts this close in…
-const PULL_AT = 0.7, PULL_S = 2.5; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
+const HOME_AFTER = 0.18;       // s after leaving: starts drifting to its place on the map
+const HOME_S = 2.0;           // s: drifting fully in
+const ZOOM_IN = 4.2;            // the camera starts this close in…
+const PULL_AT = 0.45, PULL_S = 2.7; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
 const FADE_S = 0.35;          // s: the overlay fades once the map has taken over
 const LAST = PULL_AT + PULL_S + 0.8; // s: hand over by then at the latest
 
@@ -55,16 +55,16 @@ export function createOpening(canvas, targets, opts = {}) {
   // place (tx, ty). On screen it is at centre + position × zoom × perspective, where the perspective
   // (d) eases to 1 as the camera pulls back. Free flight is the generator's shower; knocks are
   // worked out on screen, so what you see never overlaps.
-  const cam = (t) => { const e = easeInOutQuint(clamp01((t - PULL_AT) / PULL_S)); return { Z: ZOOM_IN + (1 - ZOOM_IN) * e, k: 1 - e }; };
+  const cam = (t) => { const e = easeInOutCubic(clamp01((t - PULL_AT) / PULL_S)); return { Z: ZOOM_IN + (1 - ZOOM_IN) * e, k: 1 - e }; };
 
   function emit(t) {
-    const due = Math.min(refs.length, Math.ceil(refs.length * clamp01((t - POUR_AT) / POUR_S) ** 0.75)); // streams out of the middle
+    const due = Math.min(refs.length, Math.ceil(refs.length * clamp01((t - POUR_AT) / POUR_S) ** 0.6)); // streams out of the middle
     while (out < due) {
       const o = refs[out++], tx = o.x - cx, ty = o.y - cy;
       const a = Math.atan2(ty, tx) + (Math.random() - 0.5) * 0.8; // towards its place, loosely
       const speed = o.size * 2.2 * (KICK[0] + Math.random() * (KICK[1] - KICK[0]));
       const d = NEAR[0] + (NEAR[1] - NEAR[0]) * Math.random() ** 1.7;
-      const h0 = t + HOME_AFTER, hs = Math.max(0.8, Math.min(HOME_S, PULL_AT + PULL_S - h0)); // in place when the camera is back
+      const h0 = t + HOME_AFTER, hs = Math.max(1.0, Math.min(HOME_S, PULL_AT + PULL_S - h0)); // in place when the camera is back
       cards.push({ o, tx, ty, d, h0, hs, fx: Math.cos(a), fy: Math.sin(a), vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, born: t, g: 0.32, h: 0, px: null, py: null });
     }
   }
@@ -75,7 +75,7 @@ export function createOpening(canvas, targets, opts = {}) {
       c.vx *= damp; c.vy *= damp;
       c.fx += c.vx * dt; c.fy += c.vy * dt;
       c.g = 1 - (1 - c.g) * Math.exp(-dt / 0.16); // grows out of the symbol, as in the generator
-      c.h = easeInOutQuint(clamp01((t - c.h0) / c.hs)); // 0 free … 1 on its place
+      c.h = easeInOutCubic(clamp01((t - c.h0) / c.hs)); // 0 free … 1 on its place
       c.S = C.Z * (1 + (c.d - 1) * C.k);           // screen scale: zoom × perspective
     }
     // knocks, on screen: separate along the line between centres until they only just touch; the
@@ -158,15 +158,26 @@ export function createOpening(canvas, targets, opts = {}) {
       }
       drawCard(c, c.x, c.y, c.size, a, dpr);
     }
-    // the symbol, on top until the map takes over: pops up, kicks as the shower leaves it
-    if (landedAt == null) {
-      const pop = easeOutCubic(clamp01(t / LOGO_IN)), kick = 1 + 0.08 * Math.sin(Math.PI * clamp01((t - POUR_AT) / 0.22));
-      const h = 22 * pop * kick * Math.max(1, Math.sqrt(zoomAt(t))), w = (h * 1000) / 532.7;
-      ctx.save();
-      ctx.setTransform((dpr * w) / 1000, 0, 0, (dpr * h) / 532.7, dpr * (cx - w / 2), dpr * (cy - h / 2));
-      ctx.globalAlpha = pop; ctx.fillStyle = "#f2f2f4"; ctx.fill(SYMBOL);
-      ctx.restore();
+    // the symbol: pops up, kicks as the shower leaves it, and shrinks with the camera into the map's
+    // centre card — the same symbol image (white on black, 60% of its width, a touch below the middle)
+    // — which fades in round it, so the hand-over is the same picture
+    const C = cam(t), pop = easeOutCubic(clamp01(t / LOGO_IN)), kick = 1 + 0.08 * Math.sin(Math.PI * clamp01((t - POUR_AT) / 0.22));
+    if (centre.n && centre.size) {
+      const fin = clamp01((1 - C.k - 0.75) / 0.25); // the last quarter of the pull-back
+      if (fin > 0) {
+        drawCard({ o: centre }, cx, cy, centre.size, easeInOutCubic(fin), dpr);
+        ctx.save(); ctx.globalAlpha = 0.6 * easeInOutCubic(fin); ctx.strokeStyle = "rgba(255,255,255,0.3)"; ctx.lineWidth = 1;
+        const r = centre.size / 2, cr = Math.min(0.15 * centre.size, centre.corner || 0);
+        ctx.beginPath(); ctx.roundRect(cx - r - 5, cy - r - 5, centre.size + 10, centre.size + 10, cr + 5); ctx.stroke(); ctx.restore();
+      }
     }
+    const hEnd = centre.size ? centre.size * 0.32 : 22, hStart = 46;
+    const h = (hEnd + (hStart - hEnd) * C.k) * pop * kick, w = (h * 1000) / 532.7;
+    const sy = cy + (centre.size ? centre.size * 0.025 : 0) * (1 - C.k);
+    ctx.save();
+    ctx.setTransform((dpr * w) / 1000, 0, 0, (dpr * h) / 532.7, dpr * (cx - w / 2), dpr * (sy - h / 2));
+    ctx.globalAlpha = pop; ctx.fillStyle = "#fff"; ctx.fill(SYMBOL);
+    ctx.restore();
   }
 
   function loop() {
