@@ -3,10 +3,10 @@
 // fly, and land exactly where the map draws them, at the map's size. Then the map takes over: it is
 // already there underneath with the same cards in the same places, and only its tags, their names
 // and the lines fade in. So the shower *is* the map arriving.
-// The camera starts close in (ZOOM_IN×) and at an angle, in perspective, as Lovelace frames its
-// space: the shower is a 3D burst — cards fly out and some towards the lens, the near ones huge,
-// the far ones small. Then the camera pulls back and swings round to face the map square on, the
-// perspective flattening out, until it is the map at its own size.
+// The camera starts close in (ZOOM_IN×), in perspective, as Lovelace shows its space: each card has
+// a depth — near ones big and flung far out, past the edge of the screen; far ones small, near the
+// middle. They stream out of the symbol, and on screen they never overlap: they knock each other
+// aside. Then the camera pulls back and the depth flattens out, until it is the map at its own size.
 //
 // The motion is the graphic generator's (G:\AxiA\AxiA Graphic Generator), measured frame by frame
 // from ManvsMachine's "Law & Order" for Legora: each card leaves with a burst of speed that dies away
@@ -22,14 +22,13 @@
 const LOGO_IN = 0.3;          // s: the symbol appears
 const POUR_AT = 0.28;         // s: the shower starts
 const POUR_S = 1.0;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
-const TILT = 0.85, YAW = -0.45, ROLL = 0.12; // rad: the camera's angle on the burst at the start (none at the end)
-const LENS = 130;             // px (map units): camera distance — smaller is stronger perspective
-const DEPTH = [-0.4, 1.3];  // how much of a card's kick goes along the view axis (towards the lens when positive)
+const NEAR = [0.5, 3.0];       // perspective scale of a card: far … near (most are middling, a few come very close)
 const TAU = 0.12;             // s: braking time constant (the film's)
-const KICK = [7, 11];         // leaving speed, in card-spacings a second (the generator's)
+const KICK = [8, 13];         // leaving speed, in card-spacings a second (the generator's)
+const GAP = 6;                // px on screen between knocking cards
 const HOME_AFTER = 0.5;       // s after leaving: starts drifting to its place on the map
 const HOME_S = 1.6;           // s: drifting fully in
-const ZOOM_IN = 4;            // the camera starts this close in…
+const ZOOM_IN = 3.4;            // the camera starts this close in…
 const PULL_AT = 0.7, PULL_S = 2.5; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
 const FADE_S = 0.35;          // s: the overlay fades once the map has taken over
 const LAST = PULL_AT + PULL_S + 0.8; // s: hand over by then at the latest
@@ -52,82 +51,73 @@ export function createOpening(canvas, targets, opts = {}) {
   const cards = [];
   let last = start, raf = 0, landedAt = null, out = 0;
 
-  // Cards live in 3D, in the map's units, around the centre (x right, y down, z towards the lens).
-  // A card's free flight is the generator's shower (same kick, same braking, same shoves, same
-  // growth), now with depth. Then it drifts to its map place (z 0), while the camera — zoomed in,
-  // angled, in perspective — eases to face the map square on at its own size. At the end every
-  // card is exactly where the map draws it.
-  const cam = (t) => {
-    const e = easeInOutQuint(clamp01((t - PULL_AT) / PULL_S)), k = 1 - e;
-    return { Z: ZOOM_IN + (1 - ZOOM_IN) * e, tilt: TILT * k, yaw: YAW * k, roll: ROLL * k, persp: k };
-  };
-  // world → screen: rotate (yaw about y, tilt about x, roll about z), perspective, zoom
-  function project(x, y, z, C) {
-    const cyw = Math.cos(C.yaw), syw = Math.sin(C.yaw);
-    let X = x * cyw + z * syw, Zc = -x * syw + z * cyw, Y = y;
-    const ct = Math.cos(C.tilt), st = Math.sin(C.tilt);
-    const Y2 = Y * ct - Zc * st; Zc = Y * st + Zc * ct; Y = Y2;
-    const cr = Math.cos(C.roll), sr = Math.sin(C.roll);
-    const X2 = X * cr - Y * sr; Y = X * sr + Y * cr; X = X2;
-    const near = LENS - Zc * C.persp;            // perspective fades out with the angle
-    if (near < LENS * 0.12) return null;         // past the lens
-    const s = (LENS / near) * C.Z;
-    return { x: cx + X * s, y: cy + Y * s, s };
-  }
+  // A card: free position (fx, fy) in the map's units around the centre, a depth d, and its map
+  // place (tx, ty). On screen it is at centre + position × zoom × perspective, where the perspective
+  // (d) eases to 1 as the camera pulls back. Free flight is the generator's shower; knocks are
+  // worked out on screen, so what you see never overlaps.
+  const cam = (t) => { const e = easeInOutQuint(clamp01((t - PULL_AT) / PULL_S)); return { Z: ZOOM_IN + (1 - ZOOM_IN) * e, k: 1 - e }; };
 
   function emit(t) {
-    const due = Math.min(refs.length, Math.ceil(refs.length * clamp01((t - POUR_AT) / POUR_S) ** 0.7)); // a burst, then it keeps coming
+    const due = Math.min(refs.length, Math.ceil(refs.length * clamp01((t - POUR_AT) / POUR_S) ** 0.75)); // streams out of the middle
     while (out < due) {
       const o = refs[out++], tx = o.x - cx, ty = o.y - cy;
-      const a = Math.atan2(ty, tx) + (Math.random() - 0.5) * 0.6; // towards its place, loosely
+      const a = Math.atan2(ty, tx) + (Math.random() - 0.5) * 0.8; // towards its place, loosely
       const speed = o.size * 2.2 * (KICK[0] + Math.random() * (KICK[1] - KICK[0]));
-      const vz = speed * (DEPTH[0] + Math.random() * (DEPTH[1] - DEPTH[0]));
-      // its drift to the map ends with the camera's pull-back, however late it left
-      const h0 = t + HOME_AFTER, hs = Math.max(0.8, Math.min(HOME_S, PULL_AT + PULL_S - h0));
-      cards.push({ o, tx, ty, h0, hs, fx: Math.cos(a) * 1, fy: Math.sin(a) * 1, fz: 0, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, vz, born: t, g: 0.32, h: 0, px: null, py: null });
+      const d = NEAR[0] + (NEAR[1] - NEAR[0]) * Math.random() ** 1.7;
+      const h0 = t + HOME_AFTER, hs = Math.max(0.8, Math.min(HOME_S, PULL_AT + PULL_S - h0)); // in place when the camera is back
+      cards.push({ o, tx, ty, d, h0, hs, fx: Math.cos(a), fy: Math.sin(a), vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, born: t, g: 0.32, h: 0, px: null, py: null });
     }
   }
 
   function step(t, dt) {
     const damp = Math.exp(-dt / TAU), C = cam(t);
     for (const c of cards) {
-      c.vx *= damp; c.vy *= damp; c.vz *= damp;
-      c.fx += c.vx * dt; c.fy += c.vy * dt; c.fz += c.vz * dt;
+      c.vx *= damp; c.vy *= damp;
+      c.fx += c.vx * dt; c.fy += c.vy * dt;
       c.g = 1 - (1 - c.g) * Math.exp(-dt / 0.16); // grows out of the symbol, as in the generator
       c.h = easeInOutQuint(clamp01((t - c.h0) / c.hs)); // 0 free … 1 on its place
-      const wx = c.fx + (c.tx - c.fx) * c.h, wy = c.fy + (c.ty - c.fy) * c.h, wz = c.fz * (1 - c.h);
-      const p = project(wx, wy, wz, C);
-      c.vis = !!p;
-      if (p) { c.x = p.x; c.y = p.y; c.size = c.o.size * p.s * c.g; c.depth = p.s; }
+      c.S = C.Z * (1 + (c.d - 1) * C.k);           // screen scale: zoom × perspective
     }
-    // shoves between free cards, side to side (the generator's: separate along the centre line, push kept as outward speed)
-    const cell = 40, grid = new Map();
-    cards.forEach((c, i) => { if (c.h < 1) { const k = `${Math.floor(c.fx / cell)},${Math.floor(c.fy / cell)}`; (grid.get(k) ?? grid.set(k, []).get(k)).push(i); } });
-    for (const [k, list] of grid) {
-      const [gx, gy] = k.split(",").map(Number);
-      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
-        const other = grid.get(`${gx + ox},${gy + oy}`);
-        if (!other) continue;
-        for (const i of list) for (const j of other) {
-          if (j <= i) continue;
-          const a = cards[i], b = cards[j], free = (1 - a.h) * (1 - b.h);
-          if (free <= 0.02) continue;
-          if (Math.abs(a.fz - b.fz) > (a.o.size + b.o.size) * 0.6) continue; // at different depths they pass
-          const r = ((a.o.size * a.g + b.o.size * b.g) / 2) * 1.08 + 1;
-          let dx = b.fx - a.fx, dy = b.fy - a.fy;
-          if (Math.abs(dx) >= r || Math.abs(dy) >= r) continue;
-          let dist = Math.hypot(dx, dy);
-          if (dist < 0.2) { dx = Math.cos(2.399 * j); dy = Math.sin(2.399 * j); dist = 1; }
-          const ux = dx / dist, uy = dy / dist, need = (Math.min(r / (Math.abs(ux) || 1e-6), r / (Math.abs(uy) || 1e-6)) - dist) * free;
-          if (need <= 0) continue;
-          const wa = 0.5 + 0.3 * Math.sign(Math.hypot(b.vx, b.vy) - Math.hypot(a.vx, a.vy)), ma = need * wa, mb = need * (1 - wa);
-          a.fx -= ux * ma; a.fy -= uy * ma; b.fx += ux * mb; b.fy += uy * mb;
-          if (dt > 0) for (const [c, m, sx, sy] of [[a, ma, -ux, -uy], [b, mb, ux, uy]]) { // it slides on a little, outward
-            const ql = Math.hypot(c.fx, c.fy) || 1, o = (sx * c.fx + sy * c.fy) / ql;
-            if (o > 0) { const add = (m * o * 0.55) / dt; c.vx += (c.fx / ql) * add; c.vy += (c.fy / ql) * add; }
+    // knocks, on screen: separate along the line between centres until they only just touch; the
+    // push is kept as outward speed, so a knocked card slides on a little (the generator's)
+    for (let pass = 0; pass < 3; pass++) {
+      const cell = 140, grid = new Map(), sx = [], sy = [], sz = [];
+      cards.forEach((c, i) => {
+        sx[i] = c.fx * c.S; sy[i] = c.fy * c.S; sz[i] = c.o.size * c.S * c.g;
+        if (c.h < 0.9) { const k = `${Math.floor(sx[i] / cell)},${Math.floor(sy[i] / cell)}`; (grid.get(k) ?? grid.set(k, []).get(k)).push(i); }
+      });
+      for (const [k, list] of grid) {
+        const [gx, gy] = k.split(",").map(Number);
+        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+          const other = grid.get(`${gx + ox},${gy + oy}`);
+          if (!other) continue;
+          for (const i of list) for (const j of other) {
+            if (j <= i) continue;
+            const a = cards[i], b = cards[j], free = Math.min(1 - a.h, 1 - b.h);
+            const r = (sz[i] + sz[j]) / 2 + GAP;
+            let dx = sx[j] - sx[i], dy = sy[j] - sy[i];
+            if (Math.abs(dx) >= r || Math.abs(dy) >= r) continue;
+            let dist = Math.hypot(dx, dy);
+            if (dist < 0.5) { dx = Math.cos(2.399 * j); dy = Math.sin(2.399 * j); dist = 1; }
+            const ux = dx / dist, uy = dy / dist, need = (Math.min(r / (Math.abs(ux) || 1e-6), r / (Math.abs(uy) || 1e-6)) - dist) * free;
+            if (need <= 0) continue;
+            // the bigger (nearer) card gives way less
+            const wa = clamp01(sz[j] / (sz[i] + sz[j]) + 0.25 * Math.sign(Math.hypot(b.vx, b.vy) - Math.hypot(a.vx, a.vy))), ma = need * wa, mb = need * (1 - wa);
+            a.fx -= (ux * ma) / a.S; a.fy -= (uy * ma) / a.S; b.fx += (ux * mb) / b.S; b.fy += (uy * mb) / b.S;
+            sx[i] -= ux * ma; sy[i] -= uy * ma; sx[j] += ux * mb; sy[j] += uy * mb;
+            if (pass === 0 && dt > 0) for (const [c, m, qx, qy] of [[a, ma, -ux, -uy], [b, mb, ux, uy]]) { // slides on, outward only
+              const ql = Math.hypot(c.fx, c.fy) || 1, o = (qx * c.fx + qy * c.fy) / ql;
+              if (o > 0) { const add = (m * o * 0.55) / c.S / dt; c.vx += (c.fx / ql) * add; c.vy += (c.fy / ql) * add; }
+            }
           }
         }
       }
+    }
+    for (const c of cards) { // where it shows: free on screen, drifting to its place on the map
+      const fx = c.fx * c.S, fy = c.fy * c.S, px = c.tx * C.Z, py = c.ty * C.Z;
+      c.x = cx + fx + (px - fx) * c.h; c.y = cy + fy + (py - fy) * c.h;
+      c.size = c.o.size * c.g * (c.S + (C.Z - c.S) * c.h);
+      c.depth = c.S; c.vis = true;
     }
   }
 
