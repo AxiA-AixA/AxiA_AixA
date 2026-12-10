@@ -1,29 +1,34 @@
 // The opening before the map, in AxiA's colours (black, translucent greys), copying two
-// ManvsMachine films for Legora move for move:
+// ManvsMachine films for Legora. Timings and speeds are measured from the films frame by frame:
 //
 // A. Glass plates (the glass slide of "File Under…"), 0 – 5.95 s
-//    0.00  the plates stand edge-on, thin slivers of light, and turn to face you one after another
-//    0.40  a full field of translucent plates floats and drifts slowly sideways, overlapping
-//    4.40  the camera rises to look down at an angle while the plates sort themselves by tone into
-//          six neat rows, a block, done at 5.9
-// B. Into the box, 5.95 – 6.6 s: a dark box closes round the block, the block settles into it and
-//    the box shrinks to a small card in the middle.
-// C. The files (the opening of "Law & Order"), the box as their window, from 6.35 s: the references
-//    sit inside it on rings; the window grows to fill the screen as the camera rushes in, its edges
-//    fall away and the references spin out as one vortex onto a tilted floor, braking long, until
-//    they cover the screen; they rest, then the floor bows down into the dark, the map fades in
-//    (onLand) and the film ends (onEnd).
+//    0.0   every plate stands edge-on, a sliver; all of them turn to face you together, fast at first
+//          and slowing for seconds: turned 90°·e^(−t/1.1) (68° at 0.3 s, 52° at 0.6, 30° at 1.2, 10° at 2.4)
+//    0.0   the field drifts left, braking the same way: 0.25 screen widths in all, e^(−t/1.0)
+//    3.9   the camera starts to rise (32° up, turned 34°, by 5.95) while the plates sort by tone
+//          into six rows, each row a stack of plates one behind another like cards, done at 5.9
+// B. Into the box, 5.8 – 6.45 s: a small window appears in the middle and the rows fly into it,
+//    row after row, picking up speed; the references show inside it on rings.
+// C. The files (the opening of "Law & Order", 1.26 – 2.2 s of it), from 6.5 s: the window grows to
+//    85% of the width in 0.34 s, nearly evenly; its frame drops away and the references burst out
+//    (half a screen width a second) and brake hard within 0.3 s onto a tilted floor, which then drifts
+//    in slowly; then the floor bows down into the dark, the map fades in (onLand) and the film ends (onEnd).
 // Drawn on a 2D canvas with its own camera (perspective; flat things drawn through the affine of three
 // projected corners). freezeAt / drawAt draw a given moment, for checking frames.
 
-const GLASS_END = 5.95, BOX_END = 6.6, C0 = 6.35;
-export const OPENING_S = C0 + 4.3;
-const LAND_AT = C0 + 3.25;
-const SKIP_TO = C0 + 3.0;
+const GLASS_END = 5.95;
+const INTO0 = 5.8, INTO1 = 6.45;            // B: the plates fly into the box
+const WIN0 = 6.5, WIN1 = 6.84;              // C: the window grows
+const BURST = WIN1 + 0.02;                  // its frame drops, the references burst out
+const BOW0 = BURST + 1.9, BOW1 = BOW0 + 1.2; // the floor bows down
+export const OPENING_S = BOW1 + 0.15;
+const LAND_AT = BOW0 + 0.25;
+const SKIP_TO = BOW0 - 0.1;
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOutExpo = (v) => (v >= 1 ? 1 : 1 - 2 ** (-10 * v));
 const easeOut = (v) => 1 - (1 - v) ** 3;
+const easeOutSine = (v) => Math.sin((v * Math.PI) / 2);
 const easeInOut = (v) => (v < 0.5 ? 4 * v * v * v : 1 - (-2 * v + 2) ** 3 / 2);
 const easeIn = (v) => v * v * v;
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -36,15 +41,16 @@ export function createOpening(canvas, items, opts = {}) {
   const ctx = canvas.getContext("2d");
   const font = opts.font || "Helvetica Neue, Helvetica, Arial, sans-serif";
   let dpr = 1;
-  let view = { s: 1, tx: 0, ty: 0 }; // an extra 2D scale/shift applied after projection (the block into the box)
+  let view = { s: 1, tx: 0, ty: 0 }; // an extra 2D scale/shift applied after projection
 
   // ---------- a camera: elevation (deg), yaw, distance, look-at point ----------
-  function makeCam(e, yaw, D, look, W, H) {
+  const focal = (W, H) => Math.max(W, H * 1.5) * 0.92;
+  function makeCam(e, yaw, D, look, W, H, lens = 1) {
     const el = rad(Math.min(89.5, e));
     const pos = { x: look.x + Math.sin(yaw) * Math.cos(el) * D, y: look.y + Math.sin(el) * D, z: look.z + Math.cos(yaw) * Math.cos(el) * D };
     const f = norm({ x: look.x - pos.x, y: look.y - pos.y, z: look.z - pos.z });
     const r = norm(cross(f, { x: 0, y: 1, z: 0 })), u = cross(r, f);
-    const F = Math.max(W, H * 1.5) * 0.92;
+    const F = focal(W, H) * lens;
     return (p) => {
       const d = { x: p.x - pos.x, y: p.y - pos.y, z: p.z - pos.z };
       const z = Math.max(20, dot(d, f)), k = F / z;
@@ -60,64 +66,67 @@ export function createOpening(canvas, items, opts = {}) {
   }
 
   // =================== A. glass plates ===================
-  const PW = 120, PH = 132, HR = PH / PW, NP = 150, ROWS = 6;
-  const plates = Array.from({ length: NP }, (_, i) => {
-    const tone = rnd(i, 7);
-    return {
-      x: lerp(-1150, 1450, rnd(i, 1)), y: lerp(-430, 430, rnd(i, 2)), z: lerp(-760, 380, rnd(i, 3)),
-      tone, row: Math.min(ROWS - 1, Math.floor(tone * ROWS)), ph: rnd(i, 4) * 6.28,
-      turnAt: 0.02 + rnd(i, 5) * 0.32, tilt: (rnd(i, 6) - 0.5) * 0.35,
-    };
-  });
-  // the block: six rows by tone, the plates standing close one behind another along each row
+  const PW = 165, PH = 190, HR = PH / PW, ROWS = 6, PER_ROW = 24, NP = ROWS * PER_ROW;
+  const ROW_GAP = PW * 1.18, STACK = PW * 0.2;   // the block: rows side by side, plates one behind another
+  const DRIFT = 0.25, DRIFT_TAU = 1.0, TURN_TAU = 1.1;
+  const plates = Array.from({ length: NP }, (_, i) => ({
+    x: lerp(-1150, 1550, rnd(i, 1)), y: (rnd(i, 2) + rnd(i, 9) - 1) * 560 /* denser across the middle */, z: lerp(-800, 420, rnd(i, 3)),
+    jit: (rnd(i, 5) - 0.5) * 0.24, tilt: (rnd(i, 6) - 0.5) * 0.12, row: i % ROWS,
+  }));
   const byRow = Array.from({ length: ROWS }, () => []);
   for (const p of plates) byRow[p.row].push(p);
-  byRow.forEach((row, k) => row.sort((a, b) => a.x - b.x).forEach((p, j) => {
-    p.block = { x: (j - (row.length - 1) / 2) * 24, y: 0, z: (k - (ROWS - 1) / 2) * 110 };
-    p.sortAt = 4.4 + rnd(j, k + 11) * 0.35;
+  byRow.forEach((row, k) => row.sort((a, b) => b.z - a.z).forEach((p, j) => {
+    p.tone = k / (ROWS - 1);
+    p.block = { x: (k - (ROWS - 1) / 2) * ROW_GAP, y: 0, z: ((row.length - 1) / 2 - j) * STACK };
+    p.sortAt = 3.9 + rnd(j, k + 11) * 0.4;      // they leave the field over half a second…
+    p.flyAt = INTO0 + k * 0.05 + j * 0.012;       // …and fly into the box row by row, front plate first
   }));
-  // where a plate is, and how far it is turned from facing you (0 = facing; π/2 = edge-on)
-  function plateAt(p, t) {
-    const drift = Math.min(t, 4.4);
-    const free = { x: p.x - 62 * drift, y: p.y + Math.sin(drift * 0.9 + p.ph) * 14, z: p.z };
-    const turn = (1 - easeOut(seg(t, p.turnAt, p.turnAt + 0.42))) * (Math.PI / 2);
-    const q = easeInOut(seg(t, p.sortAt, p.sortAt + 1.15));
-    return { c: q > 0 ? lerp3(free, p.block, q) : free, theta: turn + p.tilt * (1 - q), q };
+  function plateAt(p, t, W) {
+    const drift = DRIFT * W * 0.92 * (1 - Math.exp(-t / DRIFT_TAU)); // in world units at the field's depth
+    const free = { x: p.x - drift, y: p.y, z: p.z };
+    const q = easeInOut(seg(t, p.sortAt, p.sortAt + 1.6));
+    const turn = (Math.PI / 2) * Math.exp(-t / TURN_TAU) * (1 + p.jit);
+    return { c: q > 0 ? lerp3(free, p.block, q) : free, theta: (turn + p.tilt) * (1 - q), q };
   }
   function glassCam(t, W, H) {
-    const q = easeInOut(seg(t, 4.35, 5.85));
-    return makeCam(lerp(3, 30, q), lerp(0, -0.62, q), lerp(1500, 1250, q), { x: 0, y: lerp(0, -20, q), z: 0 }, W, H);
+    const q = easeInOut(seg(t, 3.9, 5.95));
+    // a long lens, as in the film: little perspective, so the plates turn together across the screen
+    return makeCam(lerp(0, 32, q), lerp(0, -0.6, q), lerp(3000, 2700, q), { x: 0, y: lerp(0, -40, q), z: 0 }, W, H, 2);
   }
   function drawPlate(proj, p, c, theta, alpha) {
     const hw = PW / 2, hh = PH / 2, ux = Math.cos(theta), uz = Math.sin(theta);
-    const TL = proj({ x: c.x - ux * hw, y: c.y + hh, z: c.z - uz * hw });
-    const TR = proj({ x: c.x + ux * hw, y: c.y + hh, z: c.z + uz * hw });
-    const BL = proj({ x: c.x - ux * hw, y: c.y - hh, z: c.z - uz * hw });
+    const TL = proj({ x: c.x - ux * hw, y: c.y + hh, z: c.z + uz * hw });
+    const TR = proj({ x: c.x + ux * hw, y: c.y + hh, z: c.z - uz * hw });
+    const BL = proj({ x: c.x - ux * hw, y: c.y - hh, z: c.z + uz * hw });
     ctx.save();
-    if (Math.abs(ux) < 0.06) { // edge-on: a sliver of light
+    const tone = p.tone ?? 0.5;
+    if (Math.abs(ux) < 0.05) { // edge-on: a sliver of light (the plate's thickness)
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.globalAlpha = alpha * 0.8; ctx.strokeStyle = "rgba(235,236,240,0.85)"; ctx.lineWidth = 1.4;
+      ctx.globalAlpha = alpha * 0.85; ctx.strokeStyle = "rgba(235,236,240,0.9)"; ctx.lineWidth = Math.max(1.2, 3 * TL.k * 0.6);
       const mx = (TR.x - TL.x) / 2, my = (TR.y - TL.y) / 2;
       ctx.beginPath(); ctx.moveTo(TL.x + mx, TL.y + my); ctx.lineTo(BL.x + mx, BL.y + my); ctx.stroke();
       ctx.restore(); return;
     }
+    // the thickness: the same outline a little behind, seen as a darker edge as the plate turns
+    const back = (o) => proj({ x: o.x + uz * 6, y: o.y, z: o.z + ux * -6 });
+    if (through(back({ x: c.x - ux * hw, y: c.y + hh, z: c.z + uz * hw }), back({ x: c.x + ux * hw, y: c.y + hh, z: c.z - uz * hw }), back({ x: c.x - ux * hw, y: c.y - hh, z: c.z + uz * hw }), HR)) {
+      ctx.globalAlpha = alpha; ctx.strokeStyle = `rgba(255,255,255,${0.2 + 0.15 * tone})`; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.roundRect(0, 0, 100, 100 * HR, 20); ctx.stroke();
+    }
     if (!through(TL, TR, BL, HR)) { ctx.restore(); return; }
-    const g = Math.round(lerp(70, 205, p.tone));
+    const g = Math.round(lerp(40, 230, tone)); // each row its own grey, as each row is its own colour in the film
     ctx.globalAlpha = alpha;
-    // the glass: a faint body, a bright rim, and a second rim a little behind for thickness
-    ctx.strokeStyle = `rgba(255,255,255,${0.16 + 0.12 * p.tone})`; ctx.lineWidth = 1.3;
-    ctx.beginPath(); ctx.roundRect(4, 4, 100, 100 * HR, 16); ctx.stroke();
-    ctx.fillStyle = `rgba(${g},${g},${g + 4},${0.1 + 0.1 * p.tone})`;
-    ctx.beginPath(); ctx.roundRect(0, 0, 100, 100 * HR, 16); ctx.fill();
+    ctx.fillStyle = `rgba(${g},${g},${g + 4},${0.06 + 0.2 * tone})`;
+    ctx.beginPath(); ctx.roundRect(0, 0, 100, 100 * HR, 20); ctx.fill();
     const sheen = ctx.createLinearGradient(0, 0, 100, 100 * HR);
-    sheen.addColorStop(0, "rgba(255,255,255,0.16)"); sheen.addColorStop(0.5, "rgba(255,255,255,0.02)"); sheen.addColorStop(1, "rgba(255,255,255,0.08)");
+    sheen.addColorStop(0, "rgba(255,255,255,0.14)"); sheen.addColorStop(0.55, "rgba(255,255,255,0.015)"); sheen.addColorStop(1, "rgba(255,255,255,0.07)");
     ctx.fillStyle = sheen; ctx.fill();
-    ctx.strokeStyle = `rgba(255,255,255,${0.42 + 0.35 * p.tone})`; ctx.lineWidth = 1.3;
-    ctx.beginPath(); ctx.roundRect(0.6, 0.6, 98.8, 100 * HR - 1.2, 16); ctx.stroke();
+    ctx.strokeStyle = `rgba(255,255,255,${0.4 + 0.35 * tone})`; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.roundRect(0.6, 0.6, 98.8, 100 * HR - 1.2, 20); ctx.stroke();
     ctx.restore();
   }
 
-  // =================== C. the files ===================
+// =================== C. the files ===================
   const N = items.length, S = 64;
   const pitch = S * 2.0, cells = [], side = Math.ceil(Math.sqrt(N)) + 5;
   for (let r = -side; r <= side; r++) for (let c = -side; c <= side; c++) {
@@ -143,16 +152,20 @@ export function createOpening(canvas, items, opts = {}) {
       p.d = p.ring / Math.max(1, ring - 1);
     }
   }
-  const BURST = 0.35, SPREAD = 0.95;
-  function fileAt(p, tc) {
-    const q = easeOutExpo(seg(tc, BURST + p.d * 0.08, BURST + p.d * 0.08 + SPREAD));
+  const RC = Math.max(gap, (files.at(-1)?.r0 ?? 0) + gap / 2); // the rings' radius
+  const SPREAD = 0.5; // the film: fast for 0.15 s (half a screen width a second), nearly still by 0.3 s
+  function fileAt(p, t) {
+    const q = easeOut(seg(t, BURST + p.d * 0.04, BURST + p.d * 0.04 + SPREAD));
     const r = lerp(p.r0, p.r1, q), a = lerp(p.a0, p.a1, q);
     return { x: Math.cos(a) * r, y: 0, z: Math.sin(a) * r, q };
   }
-  function filesCam(tc, W, H) {
-    const go = easeOutExpo(seg(tc, BURST, BURST + 1.1)), rest = seg(tc, 1.4, 3.0), bow = easeInOut(seg(tc, 3.0, 4.2));
-    const e = lerp(lerp(89, 54, go), 9, bow), yaw = lerp(0.18, 0, go) - 0.05 * rest + 0.1 * bow;
-    const D = lerp(lerp(6000, 1500, go) - 110 * rest, 2400, easeIn(seg(tc, 3.0, 4.3)));
+  // In the window the camera looks straight down, far enough that the rings fill 60% of the grown
+  // window; at the burst it rushes down and tilts to look across the floor, then drifts in slowly.
+  function filesCam(t, W, H) {
+    const D0 = (RC * focal(W, H)) / (0.255 * W);
+    const go = easeOut(seg(t, BURST, BURST + 0.7)), rest = seg(t, BURST + 0.5, BOW0), bow = easeInOut(seg(t, BOW0, BOW1));
+    const e = lerp(lerp(89.5, 55, go), 9, bow), yaw = lerp(0, -0.06, go) - 0.04 * rest + 0.1 * bow;
+    const D = lerp(lerp(D0, 1500, go) - 130 * rest, 2400, easeIn(seg(t, BOW0, BOW1 + 0.1)));
     return makeCam(e, yaw, D, { x: 0, y: lerp(0, -260, bow), z: 0 }, W, H);
   }
   function drawFile(proj, p, c, alpha) {
@@ -171,13 +184,25 @@ export function createOpening(canvas, items, opts = {}) {
     ctx.restore();
   }
 
-  // the box: a dark rounded card with a faint rim (AxiA's own card)
-  function drawBox(b, alpha, fillA = 1) {
+  // the box (the window): a dark rounded card with a faint rim and a soft shadow (AxiA's own card)
+  function drawBox(b, alpha) {
     ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = alpha;
-    ctx.fillStyle = `rgba(22,22,24,${fillA})`; ctx.strokeStyle = "rgba(255,255,255,0.18)"; ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, Math.min(18, b.h * 0.1)); ctx.fill(); ctx.stroke();
+    const r = Math.min(16, b.h * 0.08);
+    ctx.shadowColor = "rgba(0,0,0,0.6)"; ctx.shadowBlur = 24; ctx.shadowOffsetY = 6;
+    ctx.fillStyle = "rgb(30,30,33)"; ctx.beginPath(); ctx.roundRect(b.x, b.y, b.w, b.h, r); ctx.fill();
+    ctx.shadowColor = "transparent";
+    const g = ctx.createLinearGradient(0, b.y, 0, b.y + b.h); // translucent grey glass, lighter at the top
+    g.addColorStop(0, "rgba(255,255,255,0.10)"); g.addColorStop(1, "rgba(255,255,255,0.03)");
+    ctx.fillStyle = g; ctx.fill();
+    ctx.strokeStyle = "rgba(255,255,255,0.3)"; ctx.lineWidth = 1; ctx.stroke();
     ctx.restore();
   }
+  const winAt = (t, W, H) => { // the window: small, then 85% of the width in 0.34 s, nearly evenly
+    const w0 = W * 0.12, g = easeOutSine(seg(t, WIN0, WIN1)), w = lerp(w0, W * 0.85, g), h = w / 1.62;
+    const pop = easeOut(seg(t, INTO0 - 0.35, INTO0)); // it opens just before the plates fly in
+    const k = lerp(0.85, 1, pop), ww = w * k, hh = h * k;
+    return { x: W / 2 - ww / 2, y: H / 2 - hh / 2, w: ww, h: hh, a: pop * (1 - seg(t, WIN1, WIN1 + 0.06)), g };
+  };
 
   // ---------- frame ----------
   let start = performance.now(), skipFrom = null, landed = false, raf = 0, ended = false;
@@ -193,70 +218,57 @@ export function createOpening(canvas, items, opts = {}) {
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = W * dpr; canvas.height = H * dpr; }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = "#000"; ctx.fillRect(0, 0, W, H);
-    const cx = W / 2, cy = H / 2;
-    const small = { w: Math.min(260, W * 0.24), h: Math.min(180, H * 0.22) };
-    small.x = cx - small.w / 2; small.y = cy - small.h / 2;
+    const win = winAt(t, W, H), wcx = W / 2, wcy = H / 2;
 
-    // ---- A + B: glass, then into the box ----
-    if (t < BOX_END) {
-      const tg = Math.min(t, GLASS_END);
-      view = { s: 1, tx: 0, ty: 0 };
-      const proj = glassCam(tg, W, H);
-      let list = plates.map((p) => { const s = plateAt(p, tg); return { p, ...s, P: proj(s.c) }; });
-      const into = easeInOut(seg(t, GLASS_END, BOX_END));
-      let box = null;
-      if (t > GLASS_END - 0.2) { // the box round the block: from just around it to the small card
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const L of list) { const r = 70 * L.P.k; x0 = Math.min(x0, L.P.x - r); x1 = Math.max(x1, L.P.x + r); y0 = Math.min(y0, L.P.y - r); y1 = Math.max(y1, L.P.y + r); }
-        const around = { x: x0 - 28, y: y0 - 28, w: x1 - x0 + 56, h: y1 - y0 + 56 };
-        const s = Math.min(small.w / around.w, small.h / around.h);
-        box = { x: lerp(around.x, small.x, into), y: lerp(around.y, small.y, into), w: lerp(around.w, small.w, into), h: lerp(around.h, small.h, into) };
-        // the block shrinks with the box, centred in it
-        const k = lerp(1, s, into), acx = around.x + around.w / 2, acy = around.y + around.h / 2;
-        view = { s: k, tx: box.x + box.w / 2 - acx * k, ty: box.y + box.h / 2 - acy * k };
-        list = plates.map((p) => { const s2 = plateAt(p, tg); return { p, ...s2, P: proj(s2.c) }; });
-        drawBox(box, seg(t, GLASS_END - 0.2, GLASS_END + 0.15), 0.35 + 0.65 * into);
-      }
-      ctx.save();
-      if (box) { ctx.beginPath(); ctx.roundRect(box.x, box.y, box.w, box.h, 18); ctx.clip(); }
-      list.sort((a, b) => b.P.z - a.P.z);
-      let zMin = Infinity, zMax = -Infinity;
-      for (const L of list) { zMin = Math.min(zMin, L.P.z); zMax = Math.max(zMax, L.P.z); }
-      const fadeIn = easeOut(seg(t, 0, 0.06)), fadeOut = 1 - seg(t, C0 - 0.1, BOX_END);
-      for (const L of list) {
-        const depth = (L.P.z - zMin) / Math.max(1, zMax - zMin); // far ones dimmer (depth of field)
-        const a = fadeIn * fadeOut * lerp(1, 0.45, depth * (1 - L.q * 0.7));
-        if (a > 0.01) drawPlate(proj, L.p, L.c, L.theta, a);
-      }
-      ctx.restore();
-      view = { s: 1, tx: 0, ty: 0 };
-    }
+    // ---- the window (under the plates that fly into it) ----
+    if (win.a > 0) drawBox(win, win.a);
 
-    // ---- C: the files, the box as their window ----
-    const tc = t - C0;
-    if (tc > 0) {
+    // ---- C: the references; inside the window until its frame drops ----
+    if (t > INTO0 + 0.15) {
       view = { s: 1, tx: 0, ty: 0 };
-      const proj = filesCam(tc, W, H);
-      const appear = easeInOut(seg(tc, 0, 0.3)), sink = seg(tc, 3.0, 4.2);
-      // the window: the small box grows to nearly fill the screen with the rush, then falls away
-      const grow = easeOutExpo(seg(tc, BURST - 0.05, BURST + 0.3));
-      const win = { w: lerp(small.w, W * 0.86, grow), h: lerp(small.h, H * 0.82, grow) };
-      win.x = cx - win.w / 2; win.y = cy - win.h / 2;
-      const winA = 1 - seg(tc, BURST + 0.22, BURST + 0.45);
-      if (winA > 0) drawBox(win, winA, 0.9 * winA);
+      const inWin = t < BURST;
+      if (inWin) { const s = win.w / (W * 0.85); view = { s, tx: wcx - wcx * s, ty: wcy - wcy * s }; } // the rings grow with the window
+      const proj = filesCam(Math.max(t, WIN0), W, H);
+      const appear = easeInOut(seg(t, INTO0 + 0.15, INTO1 + 0.05)), sink = seg(t, BOW0, BOW1);
       ctx.save();
-      if (winA > 0.02 && grow < 0.98) { ctx.beginPath(); ctx.roundRect(win.x, win.y, win.w, win.h, 18); ctx.clip(); }
-      const list = files.map((p) => { const c = fileAt(p, tc); return { p, c, z: proj(c).z }; });
+      if (inWin) { ctx.beginPath(); ctx.roundRect(win.x, win.y, win.w, win.h, Math.min(16, win.h * 0.08)); ctx.clip(); }
+      const list = files.map((p) => { const c = fileAt(p, t); return { p, c, z: proj(c).z }; });
       list.sort((a, b) => b.z - a.z);
       const zFar = list[0]?.z ?? 1, zNear = list[list.length - 1]?.z ?? 1;
       for (const L of list) {
         const depth = (L.z - zNear) / Math.max(1, zFar - zNear);
         const alpha = appear * (1 - clamp01(sink * 1.6 - (1 - depth) * 0.6));
         if (alpha <= 0.01) continue;
-        if (L.c.q > 0 && L.c.q < 0.9) for (const lag of [0.03, 0.015]) drawFile(proj, L.p, fileAt(L.p, tc - lag), alpha * 0.18);
+        if (L.c.q > 0.02 && L.c.q < 0.9) for (const lag of [0.03, 0.015]) drawFile(proj, L.p, fileAt(L.p, t - lag), alpha * 0.18); // motion trail
         drawFile(proj, L.p, L.c, alpha);
       }
       ctx.restore();
+      view = { s: 1, tx: 0, ty: 0 };
+    }
+
+    // ---- A + B: the glass plates, then into the box ----
+    if (t < INTO1) {
+      const tg = Math.min(t, GLASS_END);
+      const proj = glassCam(tg, W, H);
+      view = { s: 1, tx: 0, ty: 0 };
+      const list = plates.map((p) => { const st = plateAt(p, tg, W); return { p, ...st, P: proj(st.c) }; });
+      list.sort((a, b) => b.P.z - a.P.z);
+      let zMin = Infinity, zMax = -Infinity;
+      for (const L of list) { zMin = Math.min(zMin, L.P.z); zMax = Math.max(zMax, L.P.z); }
+      const fadeIn = lerp(0.6, 1, easeOut(seg(t, 0, 0.08)));
+      for (const L of list) {
+        const f = easeIn(seg(t, L.p.flyAt, L.p.flyAt + 0.38)); // B: into the box, picking up speed
+        if (f >= 1) continue;
+        const depth = (L.P.z - zMin) / Math.max(1, zMax - zMin); // far ones dimmer (depth of field)
+        const a = fadeIn * lerp(1, 0.4, depth * (1 - L.q * 0.75)) * (1 - seg(f, 0.7, 1));
+        if (a <= 0.01) continue;
+        const s = lerp(1, 0.08, f);
+        view = { s, tx: lerp(L.P.x, wcx, f) - L.P.x * s, ty: lerp(L.P.y, wcy, f) - L.P.y * s };
+        if (f > 0) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); if (f > 0.55) { ctx.beginPath(); ctx.roundRect(win.x, win.y, win.w, win.h, 12); } ctx.clip(); }
+        drawPlate(proj, L.p, L.c, L.theta, a);
+        if (f > 0) ctx.restore();
+      }
+      view = { s: 1, tx: 0, ty: 0 };
     }
   }
 
@@ -264,7 +276,7 @@ export function createOpening(canvas, items, opts = {}) {
     const t = time();
     draw(t);
     if (!landed && t >= LAND_AT) { landed = true; opts.onLand?.(); }
-    canvas.style.opacity = String(1 - easeInOut(seg(t, C0 + 3.6, OPENING_S)));
+    canvas.style.opacity = String(1 - easeInOut(seg(t, BOW1 - 0.6, OPENING_S)));
     if (t >= OPENING_S && opts.freezeAt == null) { if (!ended) { ended = true; opts.onEnd?.(); } return; }
     raf = requestAnimationFrame(loop);
   }
