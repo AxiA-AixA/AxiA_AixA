@@ -21,13 +21,13 @@
 
 const LOGO_IN = 0.3;          // s: the symbol appears
 const POUR_AT = 0.28;         // s: the shower starts
-const POUR_S = 0.6;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
-const NEAR = [0.65, 3.0];       // perspective scale of a card: far … near (most are middling, a few come very close)
+const POUR_S = 0.9;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
+const PLANE = 2.4;            // the cards lie on a tilted plane, as in the film: the near edge this many disc-radii from the lens (smaller: stronger perspective)
+const FORESHORTEN = 0.78;     // and the plane, seen at an angle, is squashed this much top to bottom
 const TAU = 0.12;             // s: braking time constant (the film's, as in the generator)
-const KICK = [7, 11];         // leaving speed, in card-spacings a second (the generator's)
 const ORBIT = 90;            // px: how far the camera drifts sideways at the start (near cards shift more than far ones)
 const LINE_REF = 0.07, LINE_CENTRE = 0.12; // the map's line strengths (2D)
-const GAP = 6;                // px on screen between knocking cards
+const PACK = 0.82;            // spacing of the pile, in card sizes (a sunflower spiral: even, no gaps, no overlaps)
 const HOME_AFTER = 0.35;       // s after leaving: starts drifting to its place on the map
 const HOME_S = 1.6;           // s: drifting fully in
 const ZOOM_IN = 5.2;            // the camera starts this close in…
@@ -60,70 +60,55 @@ export function createOpening(canvas, targets, opts = {}) {
   // worked out on screen, so what you see never overlaps.
   const cam = (t) => { const e = easeInOutCubic(clamp01((t - PULL_AT) / PULL_S)); return { Z: ZOOM_IN + (1 - ZOOM_IN) * e, k: 1 - e }; };
 
+  // The pour, as in the film. Cards leave the symbol one after another at an even rate, each a
+  // golden angle round from the last, and the pile grows as a sunflower spiral: the newest card at
+  // the middle, every earlier one pushed one step further out (radius ∝ √(cards after it)). So the
+  // whole pile is shoved outward, evenly and without gaps or overlaps, by each card that arrives.
+  // Each card eases to its place in the pile with the film's braking (0.12 s), then drifts to its
+  // place on the map while the camera pulls back and the plane flattens out.
+  const N = refs.length, size0 = refs.reduce((a, o) => a + o.size, 0) / Math.max(1, N) || 16;
+  const step0 = size0 * PACK, Rend = step0 * Math.sqrt(N) || 1; // spiral step and final radius (map units)
+  const spiral = (k, n) => { const r = step0 * Math.sqrt(Math.max(0, n - k - 0.5)), a = k * 2.39996; return { x: r * Math.cos(a), y: r * Math.sin(a) }; };
+  // which card goes where: each slot (by its place in the finished pile) takes the reference whose
+  // map place is nearest the same spot of the map, so the drift to the map is short
+  const order = [];
+  {
+    const left = refs.map((o) => ({ o, x: o.x - cx, y: o.y - cy }));
+    const rMap = Math.max(1, ...left.map((q) => Math.hypot(q.x, q.y)));
+    for (let k = 0; k < N; k++) {
+      const p = spiral(k, N);
+      let best = 0, bs = Infinity;
+      left.forEach((q, i) => { const d = Math.hypot(q.x / rMap - p.x / Rend, q.y / rMap - p.y / Rend); if (d < bs) { bs = d; best = i; } });
+      order.push(left.splice(best, 1)[0].o);
+    }
+  }
+
   function emit(t) {
-    const due = Math.min(refs.length, Math.ceil(refs.length * Math.sqrt(clamp01((t - POUR_AT) / POUR_S)))); // streams out of the middle
-    while (out < due) {
-      const o = refs[out++], tx = o.x - cx, ty = o.y - cy;
-      const a = Math.atan2(ty, tx) + (Math.random() - 0.5) * 0.8; // towards its place, loosely
-      const speed = o.size * 2.2 * (KICK[0] + Math.random() * (KICK[1] - KICK[0]));
-      const d = NEAR[0] + (NEAR[1] - NEAR[0]) * Math.random() ** 1.7;
+    const due = Math.min(N, Math.ceil(N * clamp01((t - POUR_AT) / POUR_S))); // an even stream
+    while (out < N && out < due) {
+      const o = order[out], k = out++;
       const h0 = t + HOME_AFTER, hs = Math.max(1.0, Math.min(HOME_S, PULL_AT + PULL_S - h0)); // in place when the camera is back
-      cards.push({ o, tx, ty, d, h0, hs, fx: Math.cos(a), fy: Math.sin(a), vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, born: t, g: 0.32, h: 0, px: null, py: null });
+      cards.push({ o, k, tx: o.x - cx, ty: o.y - cy, h0, hs, fx: 0, fy: 0, born: t, g: 0.32, h: 0, px: null, py: null });
     }
   }
 
   function step(t, dt) {
-    const damp = Math.exp(-dt / TAU), C = cam(t);
-    for (const c of cards) {
-      c.vx *= damp; c.vy *= damp;
-      c.fx += c.vx * dt; c.fy += c.vy * dt;
-      c.g = 1 - (1 - c.g) * Math.exp(-dt / 0.16); // grows out of the symbol, as in the generator
-      c.h = easeInOutCubic(clamp01((t - c.h0) / c.hs)); // 0 free … 1 on its place
-      c.S = C.Z * (1 + (c.d - 1) * C.k);           // screen scale: zoom × perspective
-    }
-    // knocks, on screen: separate along the line between centres until they only just touch; the
-    // push is kept as outward speed, so a knocked card slides on a little (the generator's)
-    for (let pass = 0; pass < 3; pass++) {
-      const cell = 140, grid = new Map(), sx = [], sy = [], sz = [];
-      cards.forEach((c, i) => {
-        sx[i] = c.fx * c.S; sy[i] = c.fy * c.S; sz[i] = c.o.size * c.S * c.g;
-        if (c.h < 0.9) { const k = `${Math.floor(sx[i] / cell)},${Math.floor(sy[i] / cell)}`; (grid.get(k) ?? grid.set(k, []).get(k)).push(i); }
-      });
-      for (const [k, list] of grid) {
-        const [gx, gy] = k.split(",").map(Number);
-        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
-          const other = grid.get(`${gx + ox},${gy + oy}`);
-          if (!other) continue;
-          for (const i of list) for (const j of other) {
-            if (j <= i) continue;
-            const a = cards[i], b = cards[j], free = Math.min(1 - a.h, 1 - b.h);
-            const r = (sz[i] + sz[j]) / 2 + GAP;
-            let dx = sx[j] - sx[i], dy = sy[j] - sy[i];
-            if (Math.abs(dx) >= r || Math.abs(dy) >= r) continue;
-            let dist = Math.hypot(dx, dy);
-            if (dist < 0.5) { dx = Math.cos(2.399 * j); dy = Math.sin(2.399 * j); dist = 1; }
-            const ux = dx / dist, uy = dy / dist, need = (Math.min(r / (Math.abs(ux) || 1e-6), r / (Math.abs(uy) || 1e-6)) - dist) * free;
-            if (need <= 0) continue;
-            // the bigger (nearer) card gives way less
-            const wa = clamp01(sz[j] / (sz[i] + sz[j]) + 0.25 * Math.sign(Math.hypot(b.vx, b.vy) - Math.hypot(a.vx, a.vy))), ma = need * wa, mb = need * (1 - wa);
-            a.fx -= (ux * ma) / a.S; a.fy -= (uy * ma) / a.S; b.fx += (ux * mb) / b.S; b.fy += (uy * mb) / b.S;
-            sx[i] -= ux * ma; sy[i] -= uy * ma; sx[j] += ux * mb; sy[j] += uy * mb;
-            if (pass === 0 && dt > 0) for (const [c, m, qx, qy] of [[a, ma, -ux, -uy], [b, mb, ux, uy]]) { // slides on, outward only
-              const ql = Math.hypot(c.fx, c.fy) || 1, o = (qx * c.fx + qy * c.fy) / ql;
-              if (o > 0) { const add = (m * o * 0.55) / c.S / dt; c.vx += (c.fx / ql) * add; c.vy += (c.fy / ql) * add; }
-            }
-          }
-        }
-      }
-    }
+    const C = cam(t), ease = 1 - Math.exp(-dt / TAU), n = out;
     const oa = 0.9 + t * 0.55, orb = { x: Math.cos(oa) * ORBIT * C.k, y: Math.sin(oa) * ORBIT * 0.5 * C.k };
-    for (const c of cards) { // where it shows: free on screen, drifting to its place on the map
-      const fx = c.fx * c.S, fy = c.fy * c.S, px = c.tx * C.Z, py = c.ty * C.Z;
-      // the camera drifts round as it pulls back: a near card shifts more than a far one (parallax)
-      const par = c.S / C.Z - 1, ox = orb.x * par, oy = orb.y * par;
-      c.x = cx + fx + ox + (px - fx - ox) * c.h; c.y = cy + fy + oy + (py - fy - oy) * c.h;
-      c.size = c.o.size * c.g * (c.S + (C.Z - c.S) * c.h);
-      c.depth = c.S; c.vis = true;
+    for (const c of cards) {
+      const p = spiral(c.k, n);
+      c.fx += (p.x - c.fx) * ease; c.fy += (p.y - c.fy) * ease;     // to its place in the pile, braking like the film
+      c.g = 1 - (1 - c.g) * Math.exp(-dt / 0.16);                   // grows out of the symbol
+      c.h = easeInOutCubic(clamp01((t - c.h0) / c.hs));              // 0 in the pile … 1 on the map
+      // where it is in the map's units, then through the camera: on the tilted plane (near = lower = bigger)
+      const wx = c.fx + (c.tx - c.fx) * c.h, wy = c.fy + (c.ty - c.fy) * c.h;
+      const d = 1 / Math.max(0.35, 1 - (wy / (Rend * PLANE)) * C.k); // perspective of the plane, flattening as the camera settles
+      const sq = 1 - (1 - FORESHORTEN) * C.k;
+      c.S = C.Z * d;
+      const par = d - 1;
+      c.x = cx + wx * c.S + orb.x * par; c.y = cy + wy * sq * c.S + orb.y * par;
+      c.size = c.o.size * c.g * c.S;
+      c.depth = d; c.vis = true;
     }
   }
 
@@ -208,7 +193,7 @@ export function createOpening(canvas, targets, opts = {}) {
     const now = performance.now() / 1000, t = now - start, dt = Math.min(1 / 30, Math.max(0, now - last));
     last = now;
     draw(t, dt);
-    const home = t >= PULL_AT + PULL_S && out >= refs.length && cards.every((c) => c.h >= 1);
+    const home = t >= PULL_AT + PULL_S && out >= order.length && cards.every((c) => c.h >= 1);
     if (landedAt == null && (home || t > LAST)) { landedAt = t; opts.onLand?.(); }
     if (landedAt != null) {
       canvas.style.opacity = String(1 - clamp01((t - landedAt) / FADE_S));
