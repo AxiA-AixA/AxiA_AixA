@@ -19,13 +19,14 @@
 
 const LOGO_IN = 0.3;          // s: the symbol appears
 const POUR_AT = 0.28;         // s: the shower starts
-const POUR_S = 0.6;           // s: how long it pours, most of it early (the generator's default)
+const POUR_S = 1.0;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
+const EXTRA = 0.4;            // extra cards (the map's images again) that pour out too and drift off with the camera
 const TAU = 0.12;             // s: braking time constant (the film's)
 const KICK = [7, 11];         // leaving speed, in card-spacings a second (the generator's)
 const HOME_AFTER = 0.5;       // s after leaving: starts drifting to its place on the map
 const HOME_S = 1.6;           // s: drifting fully in
 const ZOOM_IN = 4.5;            // the camera starts this close in…
-const PULL_AT = 0.7, PULL_S = 2.3; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
+const PULL_AT = 0.7, PULL_S = 2.5; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
 const FADE_S = 0.35;          // s: the overlay fades once the map has taken over
 const LAST = PULL_AT + PULL_S + 0.8; // s: hand over by then at the latest
 
@@ -52,15 +53,21 @@ export function createOpening(canvas, targets, opts = {}) {
   // through the zoomed-in camera. Then it drifts to where the camera shows its map place, and that
   // place itself comes in as the camera pulls back — so it ends exactly on the map.
   const Z0 = ZOOM_IN;
+  // what pours: the map's references, with a few extra cards (their images again) mixed in
+  const queue = refs.map((o) => ({ o, extra: false }));
+  const nx = Math.round(refs.length * EXTRA);
+  for (let i = 0; i < nx && refs.length; i++) queue.splice(Math.floor(((i + 0.5) / nx) * queue.length) + 1, 0, { o: refs[Math.floor(Math.random() * refs.length)], extra: true });
   const place = (c, Z) => ({ x: cx + (c.o.x - cx) * Z, y: cy + (c.o.y - cy) * Z, size: c.o.size * Z });
 
   function emit(t) {
-    const due = Math.min(refs.length, Math.ceil(refs.length * Math.sqrt(clamp01((t - POUR_AT) / POUR_S)))); // a burst, then a trickle
+    const due = Math.min(queue.length, Math.ceil(queue.length * clamp01((t - POUR_AT) / POUR_S) ** 0.7)); // a burst, then it keeps coming
     while (out < due) {
-      const o = refs[out++], k = out;
-      const a = Math.atan2(o.y - cy, o.x - cx) + (Math.random() - 0.5) * 0.6; // towards its place, loosely
+      const { o, extra } = queue[out++];
+      const a = extra ? Math.random() * Math.PI * 2 : Math.atan2(o.y - cy, o.x - cx) + (Math.random() - 0.5) * 0.6; // towards its place, loosely
       const size = o.size * Z0, speed = size * 2.2 * (KICK[0] + Math.random() * (KICK[1] - KICK[0]));
-      cards.push({ o, k, fx: cx + Math.cos(a) * 2, fy: cy + Math.sin(a) * 2, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, born: t, g: 0.32, h: 0, px: null, py: null });
+      // its drift to the map ends with the camera's pull-back, however late it left
+      const h0 = t + HOME_AFTER, hs = Math.max(0.8, Math.min(HOME_S, PULL_AT + PULL_S - h0));
+      cards.push({ o, extra, h0, hs, fx: cx + Math.cos(a) * 2, fy: cy + Math.sin(a) * 2, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, born: t, g: 0.32, h: 0, px: null, py: null });
     }
   }
 
@@ -70,7 +77,13 @@ export function createOpening(canvas, targets, opts = {}) {
       c.vx *= damp; c.vy *= damp;
       c.fx += c.vx * dt; c.fy += c.vy * dt;
       c.g = 1 - (1 - c.g) * Math.exp(-dt / 0.16); // grows out of the symbol, as in the generator
-      c.h = easeInOutQuint(clamp01((t - c.born - HOME_AFTER) / HOME_S)); // 0 free … 1 on its place
+      if (c.extra) { // no place on the map: it rides the camera out and fades
+        const k = Z / Z0; c.h = 0;
+        c.size = c.o.size * Z * c.g; c.x = cx + (c.fx - cx) * k; c.y = cy + (c.fy - cy) * k;
+        c.fade = clamp01((Z - 1) / (Z0 - 1) * 1.6);
+        continue;
+      }
+      c.h = easeInOutQuint(clamp01((t - c.h0) / c.hs)); // 0 free … 1 on its place
       const p = place(c, Z);
       c.size = p.size * c.g;
       c.x = c.fx + (p.x - c.fx) * c.h; c.y = c.fy + (p.y - c.fy) * c.h;
@@ -135,7 +148,8 @@ export function createOpening(canvas, targets, opts = {}) {
     }
     for (const c of [...cards].sort((a, b) => a.v - b.v)) { // fast ones on top
       if (Math.abs(c.x - cx) > W + 200 || Math.abs(c.y - cy) > H + 200) continue; // far off screen
-      const a = clamp01((t - c.born) / 0.04) * (c.o.alpha + (1 - c.o.alpha) * (1 - c.h)), v = c.v;
+      const a = clamp01((t - c.born) / 0.04) * (c.extra ? c.fade : c.o.alpha + (1 - c.o.alpha) * (1 - c.h)), v = c.v;
+      if (a <= 0.01) continue;
       if (v > 80) { // motion blur: copies back along its path, as far as it moved in 1/25 s
         const m = Math.min(5, Math.ceil(v / 300)), len = Math.min(v / 25, c.size * 2.5), d = Math.hypot(c.dx, c.dy) || 1;
         for (let j = m; j >= 1; j--) drawCard(c, c.x - (c.dx / d) * len * (j / m), c.y - (c.dy / d) * len * (j / m), c.size, (a * 0.45) / (m + 1), dpr);
@@ -157,7 +171,7 @@ export function createOpening(canvas, targets, opts = {}) {
     const now = performance.now() / 1000, t = now - start, dt = Math.min(1 / 30, Math.max(0, now - last));
     last = now;
     draw(t, dt);
-    const home = t >= PULL_AT + PULL_S && out >= refs.length && cards.every((c) => c.h >= 1);
+    const home = t >= PULL_AT + PULL_S && out >= queue.length && cards.every((c) => c.extra || c.h >= 1);
     if (landedAt == null && (home || t > LAST)) { landedAt = t; opts.onLand?.(); }
     if (landedAt != null) {
       canvas.style.opacity = String(1 - clamp01((t - landedAt) / FADE_S));
