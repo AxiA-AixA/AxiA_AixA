@@ -14,7 +14,9 @@ const MAX = 200;        // references in the film
 const WAIT_MS = 1600;   // how long to wait for images before it starts anyway
 
 export default function Opening({ onLand, onEnd }) {
-  const canvasRef = useRef(null), ctl = useRef(null);
+  const canvasRef = useRef(null), ctl = useRef(null), skipped = useRef(false);
+  // Skip before the film has started (still loading images): go straight to the map.
+  const skip = () => { if (ctl.current) ctl.current.skip(); else if (!skipped.current) { skipped.current = true; onLand(); onEnd(); } };
   useEffect(() => {
     const canvas = canvasRef.current;
     { // black until it starts, so the map doesn't show first
@@ -34,22 +36,22 @@ export default function Opening({ onLand, onEnd }) {
       let loaded = 0;
       for (const it of items) loadThumb(it, it.srcs, () => { loaded++; });
       const t0 = performance.now(), enough = Math.min(items.length, 60) * 0.7;
-      while (!gone && loaded < enough && performance.now() - t0 < WAIT_MS) await new Promise((r) => setTimeout(r, 80));
-      if (gone) return;
+      while (!gone && !skipped.current && loaded < enough && performance.now() - t0 < WAIT_MS) await new Promise((r) => setTimeout(r, 80));
+      if (gone || skipped.current) return;
       if (!items.length) { onLand(); onEnd(); return; }
       const font = getComputedStyle(document.documentElement).getPropertyValue("--font").trim();
       ctl.current = createOpening(canvas, items, { font, onLand, onEnd });
     })();
-    const onKey = (e) => { if (e.key === "Escape" || e.key === " ") { e.preventDefault(); ctl.current?.skip(); } };
+    const onKey = (e) => { if (e.key === "Escape" || e.key === " ") { e.preventDefault(); skip(); } };
     addEventListener("keydown", onKey);
     return () => { gone = true; ctl.current?.stop(); removeEventListener("keydown", onKey); };
   }, []);
 
   return createPortal(
-    <div onClick={() => ctl.current?.skip()} role="img" aria-label="AxiA opening"
+    <div onClick={skip} role="img" aria-label="AxiA opening"
       style={{ position: "fixed", inset: 0, zIndex: 1000, cursor: "pointer" }}>
       <canvas ref={canvasRef} style={{ width: "100%", height: "100%", display: "block" }} />
-      <button type="button" className="btn" onClick={(e) => { e.stopPropagation(); ctl.current?.skip(); }}
+      <button type="button" className="btn" onClick={(e) => { e.stopPropagation(); skip(); }}
         style={{ position: "absolute", right: 24, bottom: 24, color: "#3a3c42", background: "rgba(255,255,255,0.4)", backdropFilter: "blur(12px)", border: 0 }}>
         Skip
       </button>
