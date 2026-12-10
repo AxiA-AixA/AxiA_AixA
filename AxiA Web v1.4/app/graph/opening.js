@@ -21,15 +21,15 @@
 
 const LOGO_IN = 0.3;          // s: the symbol appears
 const POUR_AT = 0.28;         // s: the shower starts
-const POUR_S = 0.95;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
-const NEAR = [0.6, 2.8];       // perspective scale of a card: far … near (most are middling, a few come very close)
+const POUR_S = 0.8;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
+const NEAR = [0.65, 3.0];       // perspective scale of a card: far … near (most are middling, a few come very close)
 const TAU = 0.12;             // s: braking time constant (the film's)
-const KICK = [7, 11];         // leaving speed, in card-spacings a second (the generator's)
+const KICK = [8, 12];         // leaving speed, in card-spacings a second (the generator's)
 const GAP = 6;                // px on screen between knocking cards
-const HOME_AFTER = 0.18;       // s after leaving: starts drifting to its place on the map
-const HOME_S = 2.0;           // s: drifting fully in
-const ZOOM_IN = 4.2;            // the camera starts this close in…
-const PULL_AT = 0.45, PULL_S = 2.7; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
+const HOME_AFTER = 0.14;       // s after leaving: starts drifting to its place on the map
+const HOME_S = 1.6;           // s: drifting fully in
+const ZOOM_IN = 5.2;            // the camera starts this close in…
+const PULL_AT = 0.38, PULL_S = 2.15; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
 const FADE_S = 0.35;          // s: the overlay fades once the map has taken over
 const LAST = PULL_AT + PULL_S + 0.8; // s: hand over by then at the latest
 

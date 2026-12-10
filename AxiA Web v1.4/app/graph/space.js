@@ -104,8 +104,11 @@ export function createSpace(canvas, s, opts) {
   const clampPitch = (p) => Math.max(PITCH_MIN, Math.min(PITCH_MAX, p));
 
   // How present a node is (0..1): fading in when the map opens, or when it joins later.
+  // After the opening: lines run out of the centre to the tags; each tag swells in as its line
+  // arrives; then its lines run on out to its references. (s after the hand-over)
+  const hubAt = (n) => 0.35 + 0.07 * Math.max(0, L?.hubs.indexOf(n) ?? 0);
   function presence(n, now) {
-    if (intro?.handover) return n.hub && n !== L?.centre ? easeOut(clamp01((now - intro.start) / 1000 / FADE_S)) : 1; // the opening's cards are already there
+    if (intro?.handover) return n.hub && n !== L?.centre ? easeOut(clamp01(((now - intro.start) / 1000 - hubAt(n)) / 0.45)) : 1; // the opening's cards are already there
     const b = born.get(n);
     if (b != null) return easeOut(clamp01((now - b) / 700));
     return intro ? easeOut(clamp01((now - intro.start) / 1000 / FADE_S)) : 1;
@@ -160,7 +163,7 @@ export function createSpace(canvas, s, opts) {
     if (!L || s.holdIntro) return; // the opening film is on top: laid out, waiting
     if (!wasOn) { wasOn = true; wantPlay = true; }
     if (wantPlay && (L.hubs.length || L.refs.length)) play();
-    if (intro && now - intro.start > FADE_S * 1600) intro = null;
+    if (intro && now - intro.start > (intro.handover ? 2600 : FADE_S * 1600)) intro = null;
 
     flatT += (flatWant - flatT) * 0.09;
     if (Math.abs(flatWant - flatT) < 0.002) flatT = flatWant;
@@ -216,11 +219,15 @@ export function createSpace(canvas, s, opts) {
         if (!pt) continue;
         const hot = focus && (it.n === focus || par === focus);
         const a = Math.min(it.a, pt.a) * (hot ? 0.7 : (it.n === L.centre ? 0.12 : 0.07) * depth((it.P.z + pt.P.z) / 2) * (focus ? 0.45 : 1));
-        let k = 1;
-        if (grow != null) { const d = 0.1 + 0.8 * rng(it.n.id + "~" + (par.id ?? ""))(); k = easeInOut(clamp01((grow - d) / 0.7)); }
-        if (a * k < 0.005) continue;
-        ctx.strokeStyle = hot ? `rgba(245,245,247,${a * Math.min(1, k * 1.5)})` : `rgba(255,255,255,${a * Math.min(1, k * 1.5)})`;
-        ctx.beginPath(); ctx.moveTo(pt.P.x, pt.P.y); ctx.lineTo(pt.P.x + (it.P.x - pt.P.x) * k, pt.P.y + (it.P.y - pt.P.y) * k); ctx.stroke();
+        let k = 1, from = pt.P, to = it.P;
+        if (grow != null) {
+          if (it.n === L.centre) { from = it.P; to = pt.P; k = easeInOut(clamp01((grow - (hubAt(par) - 0.35)) / 0.4)); } // centre → tag, landing as the tag appears
+          else k = easeOut(clamp01((grow - hubAt(par) - 0.2 - 0.45 * rng(it.n.id + "~" + (par.id ?? ""))()) / 0.55)); // tag → reference, a little after
+        }
+        const la = (grow != null ? Math.max(a, (hot ? 0.7 : (it.n === L.centre ? 0.12 : 0.07)) * k) : a) * Math.min(1, k * 1.5);
+        if (la < 0.005) continue;
+        ctx.strokeStyle = hot ? `rgba(245,245,247,${la})` : `rgba(255,255,255,${la})`;
+        ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k); ctx.stroke();
       }
     }
 
@@ -259,7 +266,7 @@ export function createSpace(canvas, s, opts) {
   function size(it, t) {
     const { n, P } = it;
     if (n === L.centre) return CENTRE * P.k;
-    if (n.hub) return Math.max(18, HUB * 2 * P.k);
+    if (n.hub) return Math.max(18, HUB * 2 * P.k) * (intro?.handover ? 0.55 + 0.45 * (it.a ?? 1) : 1); // swells in after the opening
     const base = CARD * P.k * (t.dot / 15);
     return n === hover ? Math.max(base, t.hover) : base;
   }
