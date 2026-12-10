@@ -1,4 +1,5 @@
 import Shell from "./shell/Shell";
+import Analytics from "./shell/Analytics";
 import "./globals.css";
 import "./brand.css";
 import "./flow.css";
@@ -21,6 +22,7 @@ export default function RootLayout({ children }) {
       </head>
       <body>
         <Shell>{children}</Shell>
+        <Analytics />
       </body>
     </html>
   );

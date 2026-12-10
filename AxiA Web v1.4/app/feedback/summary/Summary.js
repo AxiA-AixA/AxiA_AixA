@@ -21,7 +21,9 @@ const csv = (kind, list) => [COLUMNS[kind].map(([, h]) => h), ...list.map((e) =>
 export default function Summary() {
   const [all, setAll] = useState(null);
   const [copied, setCopied] = useState("");
+  const [projects, setProjects] = useState([]);
   useEffect(() => { fetch("/api/feedback").then((r) => r.json()).then(setAll).catch(() => setAll([])); }, []);
+  useEffect(() => { fetch("/api/projects").then((r) => r.json()).then((l) => setProjects(l.filter((p) => p.shared))).catch(() => {}); }, []);
   if (!all) return <section className="feedback"><p className="muted">Loading…</p></section>;
 
   function copy(kind, list) {
@@ -36,6 +38,7 @@ export default function Summary() {
   return (
     <section className="feedback">
       <PageHeader title="Feedback" sub="Designers answer from the sidebar (or the /feedback link); clients answer after sending a brief. Copy the rows into the “피드백 디자이너” and “피드백 클라이언트” tabs of the axia-tech-validation sheet." />
+      <LinkStats projects={projects} />
       {["designer", "client"].map((kind) => {
         const list = all.filter((e) => e.kind === kind).sort((a, b) => b.at.localeCompare(a.at));
         return (
@@ -63,5 +66,33 @@ export default function Summary() {
         );
       })}
     </section>
+  );
+}
+
+// Client links: how many shared briefs were opened, answered and agreed with (per project and in total).
+function LinkStats({ projects }) {
+  if (!projects.length) return null;
+  const sum = (k) => projects.reduce((a, p) => a + (p[k] ?? 0), 0);
+  const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%` : "–");
+  const opened = projects.filter((p) => p.opens > 0).length, answered = projects.filter((p) => p.responses > 0).length;
+  const votes = sum("answered"), agreed = sum("agreed");
+  return (
+    <div className="feedback-block glass">
+      <div className="row"><h2>Client links <span className="muted">{projects.length} shared</span></h2></div>
+      <div className="averages">
+        <div><b>{pct(opened, projects.length)}</b><span>Links opened ({opened} of {projects.length})</span></div>
+        <div><b>{pct(answered, opened)}</b><span>Opened links answered ({answered} of {opened})</span></div>
+        <div><b>{pct(agreed, votes)}</b><span>Points agreed ({agreed} of {votes} answers)</span></div>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead><tr><th>Project</th><th>Client</th><th>Opened</th><th>People</th><th>Answers sent</th><th>Agreed</th><th>Open questions</th><th>Their references</th></tr></thead>
+          <tbody>{projects.map((p) => (
+            <tr key={p.id}><td><a href={`/project/${p.id}`}>{p.name}</a></td><td>{p.client}</td><td>{p.opens}</td><td>{p.people}</td><td>{p.responses}</td>
+              <td>{p.agreed} of {p.items} ({pct(p.agreed, p.answered)})</td><td>{p.open}</td><td>{p.clientRefs}</td></tr>
+          ))}</tbody>
+        </table>
+      </div>
+    </div>
   );
 }

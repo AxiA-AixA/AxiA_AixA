@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fetchLibrary, OFFLINE } from "@/lib/client/library";
 import { countTerms, passes, suggest } from "@/lib/graph/terms";
-import { useAddReferences } from "../shared/useAddReferences";
+import { ImportNotice, useAddReferences } from "../shared/useAddReferences";
 import { changeTags, SHOWCASE_TAG, withUserTags } from "../shared/tags";
 import RefGrid from "../shared/RefGrid";
 import RefDetail from "../shared/RefDetail";
@@ -191,6 +191,7 @@ export default function Library() {
         </aside>
       )}
       {adder.dragging && <div className="drop-overlay" aria-hidden="true"><p>Drop to add to your library</p></div>}
+      <ImportNotice notice={adder.notice} />
     </section>
   );
 }

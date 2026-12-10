@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { AxiaSymbol } from "../Brand";
 import { AboutIcon, FeedbackIcon, LibraryIcon, MapIcon, MoreIcon, ProjectsIcon, SettingsIcon } from "./icons";
 import FeedbackSheet from "./FeedbackSheet";
+import AnalysisBar from "./AnalysisBar";
 
 // The app frame: one header row over the page. Always there: the AxiA symbol on its own, the three
 // places and a ⋯ menu (feedback, about, analyser settings). Between them, the page's own tools
@@ -16,6 +17,7 @@ export default function Shell({ children }) {
   if (path.startsWith("/brief/")) return <main className="bare">{children}</main>;
   return (
     <>
+      <AnalysisBar />
       <Header path={path} />
       <main className="page">{children}</main>
     </>
@@ -55,6 +57,9 @@ function Header({ path }) {
           <button type="button" className="pop-item" onClick={(e) => { e.currentTarget.closest("details").open = false; setFeedback(true); }}><FeedbackIcon />Feedback</button>
           <Link href="/how" className="pop-item"><AboutIcon />About AxiA</Link>
           <a href="http://localhost:8770" target="_blank" rel="noopener noreferrer" className="pop-item" title="API keys and re-analysis"><SettingsIcon />Analyser settings ↗</a>
+          {process.env.NEXT_PUBLIC_GA_ID && (
+            <button type="button" className="pop-item" onClick={(e) => { e.currentTarget.closest("details").open = false; dispatchEvent(new Event("axia-consent")); }}>Cookie settings</button>
+          )}
         </div>
       </details>
       {feedback && <FeedbackSheet onClose={() => setFeedback(false)} />}

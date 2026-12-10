@@ -10,10 +10,34 @@ const LINK = /https?:\/\/[^\s"'<>]+/g;
 //   uploading  how many are on their way;  error  the last problem, in words;  dragging  a drag is over the page
 // onResult(response) gets each answer ({ refs?, added, errors }); before() runs first (e.g. send pending
 // edits), after() once done (read the library again). `linkInput` is the link field.
+// The popup that shows while references are being imported, and what came of it.
+export function ImportNotice({ notice }) {
+  if (!notice) return null;
+  return (
+    <div className={`import-notice glass${notice.busy ? " busy" : notice.ok ? " ok" : " bad"}`} role="status" aria-live="polite">
+      {notice.busy ? <span className="spin" aria-hidden="true" /> : <span className="mark" aria-hidden="true">{notice.ok ? "✓" : "!"}</span>}
+      <span>{notice.text}</span>
+    </div>
+  );
+}
+
 export function useAddReferences(endpoint, { onResult = () => {}, before = async () => {}, after = async () => {}, linkInput }) {
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState("");
   const [dragging, setDragging] = useState(false);
+  // What the "Importing" popup says: { busy, text } while adding, then the result for a few seconds.
+  const [notice, setNotice] = useState(null);
+  const noticeTimer = useRef(null);
+  const tell = (n, ms = 0) => {
+    clearTimeout(noticeTimer.current);
+    setNotice(n);
+    if (ms) noticeTimer.current = setTimeout(() => setNotice(null), ms);
+  };
+  const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  const finish = (added, errors) => (added && dispatchEvent(new Event("axia-analysing")), tell(
+    added ? { text: `Added ${plural(added, "reference")}${errors ? ` · ${errors} didn't work` : ""}. AxiA is tagging ${added === 1 ? "it" : "them"} now.`, ok: true }
+      : { text: errors ? "Nothing was added." : "Already in your library.", ok: !errors },
+    4500));
 
   async function addFiles(files) {
     const images = [...files].filter((f) => f.type.startsWith("image/"));
@@ -21,18 +45,22 @@ export function useAddReferences(endpoint, { onResult = () => {}, before = async
     setError("");
     await before();
     setUploading((n) => n + images.length);
+    tell({ busy: true, text: `Importing ${plural(images.length, "image")}…` });
     const errors = [];
+    let added = 0;
     for (const f of images) {
       try {
         const res = await fetch(`${endpoint}?name=${encodeURIComponent(f.name || "pasted image")}`, { method: "POST", headers: { "content-type": f.type }, body: f });
         const d = await res.json();
         onResult(d);
+        added += d.added?.length ?? 0;
         errors.push(...(d.errors ?? []).map((e) => e.error), ...(d.error ? [d.error] : []));
       } catch { errors.push("Upload failed. Check that AxiA is still running."); }
       setUploading((n) => n - 1);
     }
     await after();
     if (errors.length) setError(errors[0]);
+    finish(added, errors.length);
   }
 
   // Returns true if every link was added.
@@ -42,7 +70,8 @@ export function useAddReferences(endpoint, { onResult = () => {}, before = async
     setError("");
     await before();
     setUploading((n) => n + urls.length);
-    let ok = false;
+    tell({ busy: true, text: `Importing ${plural(urls.length, "link")}… boards and channels can take a minute` });
+    let ok = false, added = 0, failed = urls.length;
     try {
       const res = await fetch(endpoint, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ urls }) });
       const d = await res.json();
@@ -50,9 +79,11 @@ export function useAddReferences(endpoint, { onResult = () => {}, before = async
       const err = d.error ?? d.errors?.[0]?.error;
       if (err) setError(d.errors?.length > 1 ? `${d.errors.length} links didn't work. ${err}` : err);
       ok = !err;
+      added = d.added?.length ?? 0; failed = d.error ? urls.length : d.errors?.length ?? 0;
     } catch { setError("Couldn't add the link. Check that AxiA is still running."); }
     setUploading((n) => n - urls.length);
     await after();
+    finish(added, failed);
     return ok;
   }
 
@@ -83,5 +114,5 @@ export function useAddReferences(endpoint, { onResult = () => {}, before = async
     return () => { for (const [type, fn] of Object.entries(events)) removeEventListener(type, fn); };
   }, [linkInput]);
 
-  return { addFiles, addLinks, uploading, error, setError, dragging };
+  return { addFiles, addLinks, uploading, error, setError, dragging, notice };
 }

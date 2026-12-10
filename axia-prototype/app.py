@@ -15,6 +15,20 @@ from pathlib import Path
 
 import axia_tagger as T
 
+
+def _https_context():
+    """Windows' certificate store is often out of date (\"certificate has expired\", \"unable to get local
+    issuer\"), which made every pasted link fail. Trust certifi's up-to-date list instead, when it is installed."""
+    import ssl
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        return ssl.create_default_context()
+
+
+urllib.request.install_opener(urllib.request.build_opener(urllib.request.HTTPSHandler(context=_https_context())))
+
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "axia_data"
 IMG = DATA / "images"
