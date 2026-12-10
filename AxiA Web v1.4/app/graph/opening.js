@@ -23,16 +23,17 @@ const POUR_S = 0.6;           // s: how long it pours, most of it early (the gen
 const TAU = 0.12;             // s: braking time constant (the film's)
 const KICK = [7, 11];         // leaving speed, in card-spacings a second (the generator's)
 const HOME_AFTER = 0.5;       // s after leaving: starts drifting to its place on the map
-const HOME_S = 1.3;           // s: drifting fully in
-const ZOOM_IN = 3;            // the camera starts this close in…
-const PULL_AT = 0.7, PULL_S = 1.8; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
+const HOME_S = 1.6;           // s: drifting fully in
+const ZOOM_IN = 4.5;            // the camera starts this close in…
+const PULL_AT = 0.7, PULL_S = 2.3; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
 const FADE_S = 0.35;          // s: the overlay fades once the map has taken over
 const LAST = PULL_AT + PULL_S + 0.8; // s: hand over by then at the latest
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (v) => 1 - (1 - v) ** 3;
 const easeInOutCubic = (v) => (v < 0.5 ? 4 * v * v * v : 1 - (-2 * v + 2) ** 3 / 2);
-const zoomAt = (t) => ZOOM_IN + (1 - ZOOM_IN) * easeInOutCubic(clamp01((t - PULL_AT) / PULL_S)); // the camera pulling back
+const easeInOutQuint = (v) => (v < 0.5 ? 16 * v ** 5 : 1 - (-2 * v + 2) ** 5 / 2); // a slower start and a softer stop
+const zoomAt = (t) => ZOOM_IN + (1 - ZOOM_IN) * easeInOutQuint(clamp01((t - PULL_AT) / PULL_S)); // the camera pulling back
 const SYMBOL_D = "M1000,19.7V5c0-3.6-3.7-6-7-4.6l-484.8,217.3c-5.2,2.3-11.2,2.3-16.4,0L7,.4C3.7-1,0,1.4,0,5v49.6C0,59.7,2,64.7,5.5,68.4l253.1,265.1c4.4,4.6,3.4,12.1-2,15.4L4.7,504.5C1.8,506.3,0,509.6,0,513v14.7c0,3.6,3.7,6,7,4.6l484.8-217.3c5.2-2.3,11.2-2.3,16.4,0l484.8,217.3c3.3,1.5,7-.9,7-4.6v-49.6c0-5.1-2-10.1-5.5-13.8l-253.1-265.1c-4.4-4.6-3.4-12.1,2-15.4L995.3,28.2c2.9-1.8,4.7-5,4.7-8.5Z";
 
 export function createOpening(canvas, targets, opts = {}) {
@@ -69,7 +70,7 @@ export function createOpening(canvas, targets, opts = {}) {
       c.vx *= damp; c.vy *= damp;
       c.fx += c.vx * dt; c.fy += c.vy * dt;
       c.g = 1 - (1 - c.g) * Math.exp(-dt / 0.16); // grows out of the symbol, as in the generator
-      c.h = easeInOutCubic(clamp01((t - c.born - HOME_AFTER) / HOME_S)); // 0 free … 1 on its place
+      c.h = easeInOutQuint(clamp01((t - c.born - HOME_AFTER) / HOME_S)); // 0 free … 1 on its place
       const p = place(c, Z);
       c.size = p.size * c.g;
       c.x = c.fx + (p.x - c.fx) * c.h; c.y = c.fy + (p.y - c.fy) * c.h;
