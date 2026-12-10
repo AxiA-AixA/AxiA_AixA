@@ -183,3 +183,23 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
 .analysis-fill { position: absolute; inset: 0; background: var(--text, #fff); opacity: .85; transform-origin: left; transition: transform .6s cubic-bezier(.2,.8,.2,1); }
 .analysis-label { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); padding: 3px 10px; font-size: 11px; border-radius: 999px; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .analysis-fill { transition: none; } }
+
+/* The map's step-by-step tour (Coach.js), bottom left */
+.coach { position: fixed; left: 20px; bottom: 20px; z-index: 30; display: flex; gap: 14px; align-items: flex-start; width: min(380px, calc(100vw - 40px));
+  padding: 16px 16px 14px; border-radius: 18px; animation: coach-in .45s cubic-bezier(.2,.75,.2,1); }
+.coach-mouse { flex: none; opacity: .9; }
+.coach-arrow { animation: coach-nudge 1.2s ease-in-out infinite; }
+.coach-body { flex: 1; min-width: 0; }
+.coach-count { margin: 0 0 2px; font-size: 11px; opacity: .55; font-variant-numeric: tabular-nums; }
+.coach h3 { margin: 0 0 4px; font-size: 15px; }
+.coach p { margin: 0; font-size: 13px; line-height: 1.45; opacity: .8; }
+.coach-tick { color: #7ee2a8; }
+.coach-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.coach-row .btn { font-size: 12px; padding: 6px 12px; }
+.coach-dots { display: flex; gap: 4px; margin-right: auto; }
+.coach-dots i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .2; }
+.coach-dots i.past { opacity: .5; }
+.coach-dots i.on { opacity: 1; width: 14px; border-radius: 3px; }
+@keyframes coach-in { from { opacity: 0; transform: translateY(12px); } }
+@keyframes coach-nudge { 50% { transform: translateX(3px); } }
+@media (prefers-reduced-motion: reduce) { .coach, .coach-arrow { animation: none; } }

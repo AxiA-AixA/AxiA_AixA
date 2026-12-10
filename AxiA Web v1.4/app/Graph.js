@@ -21,6 +21,7 @@ import { loadThumb } from "@/lib/graph/thumbs";
 import { fetchLibrary } from "@/lib/client/library";
 import { createSpace } from "./graph/space";
 import Opening from "./Opening";
+import Coach, { tourSeen } from "./Coach";
 import RefGrid from "./shared/RefGrid";
 import { changeTags } from "./shared/tags";
 import { ChevronIcon, GridIcon, MapIcon, SettingsIcon } from "./shell/icons";
@@ -88,7 +89,9 @@ export default function Graph({ lens }) {
   const dockRef = useRef(null);
   const spaceRef = useRef(null);                 // the 3D view (graph/space.js)
   const [opening, setOpening] = useState(false);  // the opening film is playing
-  const [hint, setHint] = useState(false);        // "how to move it", for a few seconds after the start
+  const [tour, setTour] = useState(false);        // the step-by-step tour for someone new (Coach.js)
+  const [gesture, setGesture] = useState(null);   // the last thing done on the map, for the tour: { what, at }
+  const gestureRef = useRef(() => {}); gestureRef.current = (what) => setGesture({ what, at: performance.now() });
   const projRef = useRef(null);                  // the lens project ({ name, word, refs, edits }), or null
   const tagsRef = useRef([]);                    // the ring's tags now (see rebuild)
 
@@ -290,11 +293,18 @@ export default function Graph({ lens }) {
     if (viewRef.current.mode === "grid") { viewRef.current = { ...viewRef.current, mode: "map" }; setView(viewRef.current); }
     setOpening(true);
   }
-  const openingLand = () => { g.current.holdIntro = false; spaceRef.current?.sleep(); };
+  const openingLand = () => { g.current.holdIntro = false; spaceRef.current?.handover(); };
+  // where the map will draw everything, in window px: the opening lands its cards there
+  const openingTargets = () => {
+    const T = spaceRef.current?.targets(), cv = canvasRef.current;
+    if (!T || !cv) return null;
+    const r = cv.getBoundingClientRect();
+    return T.map((o) => ({ ...o, x: o.x + r.left, y: o.y + r.top }));
+  };
   const openingEnd = () => { openingPlayed = true; g.current.holdIntro = false; setOpening(false); showHint(); };
 
-  // How to move it, for a few seconds when the map opens.
-  function showHint() { setHint(true); setTimeout(() => setHint(false), 9000); }
+  // Someone new gets the tour once the map is up (once per browser; Display settings brings it back).
+  function showHint() { if (!tourSeen()) setTour(true); }
   const openRef = useRef(openDetail); openRef.current = openDetail;
   const tagRef = useRef(openTag); tagRef.current = openTag;
   const loadRef = useRef(() => {});
@@ -333,7 +343,8 @@ export default function Graph({ lens }) {
     const space = createSpace(canvas, s, {
       color, tune: () => tuneRef.current, covered,
       picked: () => (detailRef.current && s.byId.get(detailRef.current.id)) || null,
-      onOpen: (e) => openRef.current(e), onHub: (h) => tagRef.current(h), onEmpty: () => closeRef.current(),
+      onOpen: (e) => { openRef.current(e); gestureRef.current("open"); }, onHub: (h) => tagRef.current(h), onEmpty: () => closeRef.current(),
+      onGesture: (what) => gestureRef.current(what),
     });
     spaceRef.current = space;
     space.setFlat(viewRef.current.mode === "flat");
@@ -432,6 +443,7 @@ export default function Graph({ lens }) {
                 <button type="button" className="btn" onClick={() => spaceRef.current?.reset()}>Reset view</button>
                 <button type="button" className="btn" title="Display settings back to their defaults" onClick={resetLayout}>Reset</button>
                 <button type="button" className="btn" onClick={() => { setPanelOpen(false); startOpening(); }}>Play opening</button>
+                <button type="button" className="btn" onClick={() => { setPanelOpen(false); setTour(true); }}>Show tips</button>
               </div>
             </section>
           )}
@@ -440,11 +452,6 @@ export default function Graph({ lens }) {
 
       {/* Bottom centre, over the map: what it's seen through and the tag filter; the chosen tags above */}
       <div className="map-dock" ref={dockRef}>
-        {view.mode !== "grid" && (
-          <p className="muted" aria-hidden={!hint} style={{ textAlign: "center", fontSize: 12, marginBottom: 8, opacity: hint ? 1 : 0, transition: "opacity 0.8s", pointerEvents: "none" }}>
-            {view.mode === "flat" ? "Click an image to open it · drag an image to move it · drag empty space or right-drag to move the map · scroll to zoom · double-click to reset" : "Click an image to open it · drag an image to move it · right-drag to move the map · middle-drag (or Shift+drag) to turn · scroll to zoom · double-click to reset"}
-          </p>
-        )}
         {(project || view.sel.length > 0) && (
           <div className="tag-chips">
             {project && lensInfo.tags.map((t) => (
@@ -512,7 +519,8 @@ export default function Graph({ lens }) {
         </aside>
       )}
 
-      {opening && <Opening onLand={openingLand} onEnd={openingEnd} />}
+      {opening && <Opening targets={openingTargets} onLand={openingLand} onEnd={openingEnd} />}
+      {tour && !opening && view.mode !== "grid" && <Coach mode={view.mode} done={gesture} onClose={() => setTour(false)} />}
 
       {symbolMissing && symbolAdd !== "adding" && (
         <div className="empty">

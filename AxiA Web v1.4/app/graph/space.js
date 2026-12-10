@@ -105,6 +105,7 @@ export function createSpace(canvas, s, opts) {
 
   // How present a node is (0..1): fading in when the map opens, or when it joins later.
   function presence(n, now) {
+    if (intro?.handover) return n.hub && n !== L?.centre ? easeOut(clamp01((now - intro.start) / 1000 / FADE_S)) : 1; // the opening's cards are already there
     const b = born.get(n);
     if (b != null) return easeOut(clamp01((now - b) / 700));
     return intro ? easeOut(clamp01((now - intro.start) / 1000 / FADE_S)) : 1;
@@ -116,7 +117,7 @@ export function createSpace(canvas, s, opts) {
     const free = Math.max(120, h - cov.top - cov.bottom);
     const R = L?.R ?? HUB_R, base = (0.46 * Math.min(w, free)) / R;
     let zoom = v.zoom;
-    if (intro) zoom *= lerp(0.94, 1, easeInOut(clamp01((performance.now() - intro.start) / 1000 / (FADE_S * 1.6))));
+    if (intro && !intro.handover) zoom *= lerp(0.94, 1, easeInOut(clamp01((performance.now() - intro.start) / 1000 / (FADE_S * 1.6))));
     const yaw = v.yaw + v.lx, pitch = clampPitch(v.pitch + v.ly);
     return {
       w, h, cx: w / 2, cy: cov.top + free / 2, f: easeInOut(flatT),
@@ -308,7 +309,7 @@ export function createSpace(canvas, s, opts) {
     contextmenu: (e) => { if (on()) e.preventDefault(); }, // right-drag moves the map
     wheel: (e) => {
       if (!on()) return;
-      e.preventDefault(); touched();
+      e.preventDefault(); touched(); opts.onGesture?.("zoom");
       const k = Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.0012);
       if (flatWant) zoomFlatAt(local(e), k);
       else v.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, v.zoom * k));
@@ -367,6 +368,7 @@ export function createSpace(canvas, s, opts) {
         if (pinch) { if (!fingers.size) pinch = null; drag = null; return; }
         if (drag && !drag.moved) { s.mouse = local(e); frame(); click(); s.mouse = null; }
       } else if (drag && !drag.moved && drag.button === 0) click();
+      if (drag?.moved) opts.onGesture?.(drag.mode); // "move" | "pan" | "turn" (for the tour)
       drag = null; touched();
     },
     pointerleave: (e) => { if (!on() || e.pointerType === "touch") return; s.mouse = null; },
@@ -382,7 +384,21 @@ export function createSpace(canvas, s, opts) {
     unpin() { moved.clear(); lastNodes = null; }, // put everything the user moved back in the layout
     // 2D (true) or 3D (false). While shown, the space glides between them; when first shown, it starts there.
     setFlat(f) { flatWant = f ? 1 : 0; if (!wasOn) flatT = flatWant; },
-    sleep() { wasOn = false; intro = null; hover = null; drag = null; }, // hidden (grid) or held: fades in again when shown
+    sleep() { wasOn = false; intro = null; hover = null; drag = null; },
+    // Where everything will be when the map shows (screen px on this canvas), for the opening to land
+    // its cards on: [{ n, kind: "ref" | "hub" | "centre", x, y, size, corner, alpha }].
+    targets() {
+      if (!L) return null;
+      const saved = intro; intro = null; const c = camera(); intro = saved;
+      const t = opts.tune(), R = L.R, depth = (z) => 1 - 0.55 * clamp01((z / R + 1) / 2) * (1 - c.f);
+      return [...L.info].map(([n, I]) => {
+        const P = project(I.T, c), sz = size({ n, P }, t);
+        return { n, kind: n === L.centre ? "centre" : n.hub ? "hub" : "ref", x: P.x, y: P.y, size: sz, corner: Math.min(t.corner, sz * 0.15), alpha: depth(P.z) };
+      });
+    },
+    // The opening has landed its cards where the map draws them: show the map at once, as it is,
+    // with only the tags, their names and the lines fading in; and no turning for a few seconds.
+    handover() { wasOn = true; wantPlay = false; intro = { start: performance.now(), handover: true }; lastTouch = performance.now(); }, // hidden (grid) or held: fades in again when shown
   };
 }
 

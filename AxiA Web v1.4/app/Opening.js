@@ -1,20 +1,20 @@
 "use client";
 
-// The opening before the map (graph/opening.js draws it): the library's own references pour out of the
-// AxiA symbol and shove each other apart, then it fades and the map shows through.
+// The opening before the map (graph/opening.js draws it): the map's own references pour out of the
+// AxiA symbol in the middle, shove each other apart and land exactly where the map draws them; then
+// the map takes over (its tags, names and lines fade in) and the opening is gone.
 // Shown each time the map page is loaded (a refresh too) (not for people who ask for less motion), and again
-// from Display settings → Play opening. Click, Esc or Skip jumps to the end, where the map shows through.
-//   onLand: the film starts handing over (the map starts fading in); onEnd: the film is gone.
+// from Display settings → Play opening. Click, Esc or Skip jumps to the end.
+//   targets(): where the map will draw each node (window px), from the map itself
+//   onLand: the cards are in place, the map takes over; onEnd: the opening is gone.
 
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { createOpening } from "./graph/opening";
-import { loadThumb } from "@/lib/graph/thumbs";
 
-const MAX = 120;        // references in the shower
-const WAIT_MS = 900;    // how long to wait for images before it starts anyway
+const WAIT_MS = 1200;   // how long to wait for the map and its images before it starts anyway
 
-export default function Opening({ onLand, onEnd }) {
+export default function Opening({ targets, onLand, onEnd }) {
   const canvasRef = useRef(null), ctl = useRef(null), skipped = useRef(false);
   // Skip before the film has started (still loading images): go straight to the map.
   const skip = () => { if (ctl.current) ctl.current.skip(); else if (!skipped.current) { skipped.current = true; onLand(); onEnd(); } };
@@ -25,23 +25,23 @@ export default function Opening({ onLand, onEnd }) {
       const x = canvas.getContext("2d"); x.fillStyle = "#000"; x.fillRect(0, 0, canvas.width, canvas.height);
     }
     let gone = false;
-    const file = (u) => u?.split("/").pop();
     (async () => {
-      let entries = [];
-      try { const d = await fetch("/api/library").then((r) => r.json()); entries = d.items ?? []; } catch {}
-      entries = entries.filter((e) => e.thumb || e.image).sort((a, b) => (b.status === "tagged") - (a.status === "tagged"));
-      const items = entries.slice(0, MAX).map((e) => ({
-        title: (e.title || file(e.image) || "").replace(/\.[a-z0-9]+$/i, ""), tag: e.tags?.[0] ?? "", img: null,
-        srcs: [e.thumb, e.image, file(e.thumb) && `/api/img/${file(e.thumb)}?thumb=1`, file(e.image) && `/api/img/${file(e.image)}`],
-      }));
-      let loaded = 0;
-      for (const it of items) loadThumb(it, it.srcs, () => { loaded++; });
-      const t0 = performance.now(), enough = Math.min(items.length, 60) * 0.7;
-      while (!gone && !skipped.current && loaded < enough && performance.now() - t0 < WAIT_MS) await new Promise((r) => setTimeout(r, 80));
+      // wait for the map's layout and most of its images
+      const t0 = performance.now();
+      let T = null;
+      while (!gone && !skipped.current && performance.now() - t0 < WAIT_MS) {
+        T = targets();
+        const refs = T?.filter((o) => o.kind === "ref") ?? [];
+        if (refs.length && refs.filter((o) => o.n.img).length >= refs.length * 0.7) break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+      T = targets();
       if (gone || skipped.current) return;
-      if (!items.length) { onLand(); onEnd(); return; }
-      const font = getComputedStyle(document.documentElement).getPropertyValue("--font").trim();
-      ctl.current = createOpening(canvas, items, { font, onLand, onEnd });
+      if (!T || !T.some((o) => o.kind === "ref")) { onLand(); onEnd(); return; }
+      const css = getComputedStyle(document.documentElement);
+      ctl.current = createOpening(canvas, T, {
+        bg: getComputedStyle(document.body).backgroundColor || "#000", grey: css.getPropertyValue("--grey").trim() || "#1c1c1f", onLand, onEnd,
+      });
     })();
     const onKey = (e) => { if (e.key === "Escape" || e.key === " ") { e.preventDefault(); skip(); } };
     addEventListener("keydown", onKey);
