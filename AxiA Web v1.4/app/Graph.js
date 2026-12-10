@@ -30,7 +30,7 @@ import HeadTools from "./shell/HeadTools";
 
 // Display settings (the sliders under Display).
 const TUNING = [
-  { key: "dot", label: "Image size", min: 6, max: 40, step: 1, value: 15 },
+  { key: "dot", label: "Image size", min: 6, max: 40, step: 1, value: 24 },
   { key: "hover", label: "Hover size (px)", min: 20, max: 200, step: 2, value: 72 },
   { key: "corner", label: "Corner radius (px)", min: 0, max: 30, step: 1, value: 8 },
 ];

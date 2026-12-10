@@ -104,9 +104,9 @@ export function createSpace(canvas, s, opts) {
   const clampPitch = (p) => Math.max(PITCH_MIN, Math.min(PITCH_MAX, p));
 
   // How present a node is (0..1): fading in when the map opens, or when it joins later.
-  // After the opening: lines run out of the centre to the tags; each tag swells in as its line
-  // arrives; then its lines run on out to its references. (s after the hand-over)
-  const hubAt = (n) => 0.35 + 0.07 * Math.max(0, L?.hubs.indexOf(n) ?? 0);
+  // After the opening: its lines are already in place (the opening drew them); the tags swell in
+  // one after another round the ring. (s after the hand-over)
+  const hubAt = (n) => 0.05 + 0.07 * Math.max(0, L?.hubs.indexOf(n) ?? 0);
   function presence(n, now) {
     if (intro?.handover) return n.hub && n !== L?.centre ? easeOut(clamp01(((now - intro.start) / 1000 - hubAt(n)) / 0.45)) : 1; // the opening's cards are already there
     const b = born.get(n);
@@ -209,8 +209,8 @@ export function createSpace(canvas, s, opts) {
     const linked = new Set();
     if (focus) { linked.add(focus); for (const p of focus.parents ?? []) linked.add(p); for (const it of items) if (it.n.parents?.includes(focus)) linked.add(it.n); }
 
-    // Lines: each reference (and the centre) to its tags. Straight after the opening they draw
-    // themselves in, out of each tag towards its cards, one after another, over about a second and a half.
+    // Lines: each reference (and the centre) to its tags. Straight after the opening they are
+    // already there, at full strength (the opening brought them up), while the tags swell in.
     ctx.lineWidth = 1;
     const grow = intro?.handover ? (now - intro.start) / 1000 : null;
     for (const it of items) {
@@ -219,12 +219,8 @@ export function createSpace(canvas, s, opts) {
         if (!pt) continue;
         const hot = focus && (it.n === focus || par === focus);
         const a = Math.min(it.a, pt.a) * (hot ? 0.7 : (it.n === L.centre ? 0.12 : 0.07) * depth((it.P.z + pt.P.z) / 2) * (focus ? 0.45 : 1));
-        let k = 1, from = pt.P, to = it.P;
-        if (grow != null) {
-          if (it.n === L.centre) { from = it.P; to = pt.P; k = easeInOut(clamp01((grow - (hubAt(par) - 0.35)) / 0.4)); } // centre → tag, landing as the tag appears
-          else k = easeOut(clamp01((grow - hubAt(par) - 0.2 - 0.45 * rng(it.n.id + "~" + (par.id ?? ""))()) / 0.55)); // tag → reference, a little after
-        }
-        const la = (grow != null ? Math.max(a, (hot ? 0.7 : (it.n === L.centre ? 0.12 : 0.07)) * k) : a) * Math.min(1, k * 1.5);
+        const from = pt.P, to = it.P, k = 1;
+        const la = grow != null ? it.a * (hot ? 0.7 : (it.n === L.centre ? 0.12 : 0.07) * depth((it.P.z + pt.P.z) / 2) * (focus ? 0.45 : 1)) : a;
         if (la < 0.005) continue;
         ctx.strokeStyle = hot ? `rgba(245,245,247,${la})` : `rgba(255,255,255,${la})`;
         ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k); ctx.stroke();

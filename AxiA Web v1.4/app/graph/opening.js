@@ -23,8 +23,10 @@ const LOGO_IN = 0.3;          // s: the symbol appears
 const POUR_AT = 0.28;         // s: the shower starts
 const POUR_S = 0.8;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
 const NEAR = [0.65, 3.0];       // perspective scale of a card: far … near (most are middling, a few come very close)
-const TAU = 0.12;             // s: braking time constant (the film's)
-const KICK = [8, 12];         // leaving speed, in card-spacings a second (the generator's)
+const TAU = 0.2;              // s: braking time constant — longer than the film's, so cards glide rather than snap
+const KICK = [5.5, 8];         // leaving speed, in card-spacings a second (the generator's)
+const ORBIT = 150;            // px: how far the camera drifts sideways at the start (near cards shift more than far ones)
+const LINE_REF = 0.07, LINE_CENTRE = 0.12; // the map's line strengths (2D)
 const GAP = 6;                // px on screen between knocking cards
 const HOME_AFTER = 0.14;       // s after leaving: starts drifting to its place on the map
 const HOME_S = 1.6;           // s: drifting fully in
@@ -49,6 +51,7 @@ export function createOpening(canvas, targets, opts = {}) {
   // the references, nearest their place first (the middle fills, the edge is reached last)
   const refs = targets.filter((o) => o.kind === "ref").sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy));
   const cards = [];
+  const byNode = new Map(targets.map((o) => [o.n, o]));
   let last = start, raf = 0, landedAt = null, out = 0;
 
   // A card: free position (fx, fy) in the map's units around the centre, a depth d, and its map
@@ -113,9 +116,12 @@ export function createOpening(canvas, targets, opts = {}) {
         }
       }
     }
+    const oa = 0.9 + t * 0.55, orb = { x: Math.cos(oa) * ORBIT * C.k, y: Math.sin(oa) * ORBIT * 0.5 * C.k };
     for (const c of cards) { // where it shows: free on screen, drifting to its place on the map
       const fx = c.fx * c.S, fy = c.fy * c.S, px = c.tx * C.Z, py = c.ty * C.Z;
-      c.x = cx + fx + (px - fx) * c.h; c.y = cy + fy + (py - fy) * c.h;
+      // the camera drifts round as it pulls back: a near card shifts more than a far one (parallax)
+      const par = c.S / C.Z - 1, ox = orb.x * par, oy = orb.y * par;
+      c.x = cx + fx + ox + (px - fx - ox) * c.h; c.y = cy + fy + oy + (py - fy - oy) * c.h;
       c.size = c.o.size * c.g * (c.S + (C.Z - c.S) * c.h);
       c.depth = c.S; c.vis = true;
     }
@@ -149,9 +155,27 @@ export function createOpening(canvas, targets, opts = {}) {
       c.v = dt > 0 ? Math.hypot(c.dx, c.dy) / dt : 0;
       c.px = c.x; c.py = c.y;
     }
+    // the map's lines, already in the space: each card to its tags, the centre to every tag; they
+    // come up as the camera settles, to exactly the map's strength when it takes over
+    const C = cam(t), lineK = easeInOutCubic(clamp01((1 - C.k - 0.25) / 0.75));
+    if (lineK > 0) {
+      ctx.lineWidth = 1;
+      const hubAt = (n) => { const o = byNode.get(n); return o ? { x: cx + (o.x - cx) * C.Z, y: cy + (o.y - cy) * C.Z } : null; };
+      for (const c of cards) for (const par of c.o.n?.parents ?? []) {
+        const h = hubAt(par); if (!h) continue;
+        ctx.strokeStyle = `rgba(255,255,255,${LINE_REF * (c.o.alpha ?? 1) * lineK * clamp01(c.h * 1.4)})`;
+        ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(h.x, h.y); ctx.stroke();
+      }
+      for (const par of centre.n?.parents ?? []) {
+        const h = hubAt(par); if (!h) continue;
+        ctx.strokeStyle = `rgba(255,255,255,${LINE_CENTRE * lineK})`;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(h.x, h.y); ctx.stroke();
+      }
+    }
     for (const c of cards.filter((c) => c.vis).sort((a, b) => a.depth - b.depth)) { // far ones first, near ones on top
       if (Math.abs(c.x - cx) > W + c.size || Math.abs(c.y - cy) > H + c.size) continue; // off screen
-      const a = clamp01((t - c.born) / 0.04) * (c.o.alpha + (1 - c.o.alpha) * (1 - c.h)), v = c.v;
+      const far = clamp01((1 - c.S / C.Z) / 0.4) * (1 - c.h); // far cards sit back in the dark
+      const a = clamp01((t - c.born) / 0.04) * (c.o.alpha + (1 - c.o.alpha) * (1 - c.h)) * (1 - 0.55 * far), v = c.v;
       if (v > 80) { // motion blur: copies back along its path, as far as it moved in 1/25 s
         const m = Math.min(5, Math.ceil(v / 300)), len = Math.min(v / 25, c.size * 2.5), d = Math.hypot(c.dx, c.dy) || 1;
         for (let j = m; j >= 1; j--) drawCard(c, c.x - (c.dx / d) * len * (j / m), c.y - (c.dy / d) * len * (j / m), c.size, (a * 0.45) / (m + 1), dpr);
@@ -161,7 +185,7 @@ export function createOpening(canvas, targets, opts = {}) {
     // the symbol: pops up, kicks as the shower leaves it, and shrinks with the camera into the map's
     // centre card — the same symbol image (white on black, 60% of its width, a touch below the middle)
     // — which fades in round it, so the hand-over is the same picture
-    const C = cam(t), pop = easeOutCubic(clamp01(t / LOGO_IN)), kick = 1 + 0.08 * Math.sin(Math.PI * clamp01((t - POUR_AT) / 0.22));
+    const pop = easeOutCubic(clamp01(t / LOGO_IN)), kick = 1 + 0.08 * Math.sin(Math.PI * clamp01((t - POUR_AT) / 0.22));
     if (centre.n && centre.size) {
       const fin = clamp01((1 - C.k - 0.75) / 0.25); // the last quarter of the pull-back
       if (fin > 0) {
