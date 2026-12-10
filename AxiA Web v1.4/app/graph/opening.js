@@ -3,6 +3,8 @@
 // fly, and land exactly where the map draws them, at the map's size. Then the map takes over: it is
 // already there underneath with the same cards in the same places, and only its tags, their names
 // and the lines fade in. So the shower *is* the map arriving.
+// The camera starts close in (ZOOM_IN×), so the shower is big — cards the size of the screen's
+// references — and pulls back while the cards settle, until it is the map at its own size.
 //
 // The motion is the graphic generator's (G:\AxiA\AxiA Graphic Generator), measured frame by frame
 // from ManvsMachine's "Law & Order" for Legora: each card leaves with a burst of speed that dies away
@@ -21,12 +23,16 @@ const POUR_S = 0.85;          // s: how long it pours (most of it early)
 const TAU = 0.12;             // s: braking time constant (the film's)
 const HOME_AFTER = 0.3;       // s after leaving: starts homing in on its place
 const HOME_S = 0.55;          // s: homing fully in
-const FLY = 2.4;              // while flying a card is this many times its size on the map (min 30 px)
+const FLY = 1.6;              // while flying a card is this many times its size on the map (min 18 px, before the zoom)
+const ZOOM_IN = 3.2;          // the camera starts this close in…
+const PULL_AT = 0.55, PULL_S = 1.9; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
 const FADE_S = 0.35;          // s: the overlay fades once the map has taken over
-const LAST = 3.2;             // s: hand over by then at the latest
+const LAST = PULL_AT + PULL_S + 0.6; // s: hand over by then at the latest
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (v) => 1 - (1 - v) ** 3;
+const easeInOutCubic = (v) => (v < 0.5 ? 4 * v * v * v : 1 - (-2 * v + 2) ** 3 / 2);
+const zoomAt = (t) => ZOOM_IN + (1 - ZOOM_IN) * easeInOutCubic(clamp01((t - PULL_AT) / PULL_S)); // the camera pulling back
 const SYMBOL_D = "M1000,19.7V5c0-3.6-3.7-6-7-4.6l-484.8,217.3c-5.2,2.3-11.2,2.3-16.4,0L7,.4C3.7-1,0,1.4,0,5v49.6C0,59.7,2,64.7,5.5,68.4l253.1,265.1c4.4,4.6,3.4,12.1-2,15.4L4.7,504.5C1.8,506.3,0,509.6,0,513v14.7c0,3.6,3.7,6,7,4.6l484.8-217.3c5.2-2.3,11.2-2.3,16.4,0l484.8,217.3c3.3,1.5,7-.9,7-4.6v-49.6c0-5.1-2-10.1-5.5-13.8l-253.1-265.1c-4.4-4.6-3.4-12.1,2-15.4L995.3,28.2c2.9-1.8,4.7-5,4.7-8.5Z";
 
 export function createOpening(canvas, targets, opts = {}) {
@@ -46,7 +52,7 @@ export function createOpening(canvas, targets, opts = {}) {
       const o = refs[out++], dx = o.x - cx, dy = o.y - cy, dist = Math.hypot(dx, dy) || 1;
       // aimed at its place: with speed dying away at TAU it would stop right there (a little scatter)
       const a = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.35, speed = (dist / TAU) * (0.85 + Math.random() * 0.3);
-      cards.push({ o, x: cx, y: cy, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, born: t, fly: Math.max(30, o.size * FLY) });
+      cards.push({ o, x: cx, y: cy, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, born: t, fly: Math.max(18, o.size * FLY) });
     }
   }
 
@@ -113,19 +119,22 @@ export function createOpening(canvas, targets, opts = {}) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     if (landedAt == null) { ctx.fillStyle = opts.bg || "#000"; ctx.fillRect(0, 0, W, H); } // once the map has taken over, it shows through
+    // through the camera: everything scaled by Z about the centre (Z falls from ZOOM_IN to 1)
+    const Z = zoomAt(t), sx = (x) => cx + (x - cx) * Z, sy = (y) => cy + (y - cy) * Z;
     const speed = (c) => Math.hypot(c.vx, c.vy);
     for (const c of [...cards].sort((a, b) => speed(a) - speed(b))) { // fast ones on top
-      const a = clamp01((t - c.born) / 0.04) * (c.o.alpha + (1 - c.o.alpha) * (1 - c.h)), v = speed(c);
+      const a = clamp01((t - c.born) / 0.04) * (c.o.alpha + (1 - c.o.alpha) * Math.max(1 - c.h, (Z - 1) / (ZOOM_IN - 1))), v = speed(c) * Z;
+      if (c.size * Z * 2 < -100 || Math.abs(sx(c.x) - cx) > W + 200 || Math.abs(sy(c.y) - cy) > H + 200) continue; // far off screen
       if (v > 80) { // motion blur: copies back along its path, as far as it moved in 1/25 s
-        const m = Math.min(5, Math.ceil(v / 300)), len = Math.min(v / 25, c.size * 2.5);
-        for (let j = m; j >= 1; j--) drawCard(c, c.x - (c.vx / v) * len * (j / m), c.y - (c.vy / v) * len * (j / m), c.size, (a * 0.45) / (m + 1), dpr);
+        const m = Math.min(5, Math.ceil(v / 300)), len = Math.min(v / 25, c.size * Z * 2.5);
+        for (let j = m; j >= 1; j--) drawCard(c, sx(c.x) - (c.vx / speed(c)) * len * (j / m), sy(c.y) - (c.vy / speed(c)) * len * (j / m), c.size * Z, (a * 0.45) / (m + 1), dpr);
       }
-      drawCard(c, c.x, c.y, c.size, a * (v > 700 ? 0.8 : 1), dpr);
+      drawCard(c, sx(c.x), sy(c.y), c.size * Z, a * (v > 700 ? 0.8 : 1), dpr);
     }
     // the symbol, on top until the map takes over: pops up, kicks as the shower leaves it
     if (landedAt == null) {
       const pop = easeOutCubic(clamp01(t / LOGO_IN)), kick = 1 + 0.08 * Math.sin(Math.PI * clamp01((t - POUR_AT) / 0.22));
-      const h = 22 * pop * kick, w = (h * 1000) / 532.7;
+      const h = 22 * pop * kick * Math.max(1, Math.sqrt(zoomAt(t))), w = (h * 1000) / 532.7;
       ctx.save();
       ctx.setTransform((dpr * w) / 1000, 0, 0, (dpr * h) / 532.7, dpr * (cx - w / 2), dpr * (cy - h / 2));
       ctx.globalAlpha = pop; ctx.fillStyle = "#f2f2f4"; ctx.fill(SYMBOL);
@@ -137,7 +146,7 @@ export function createOpening(canvas, targets, opts = {}) {
     const now = performance.now() / 1000, t = now - start, dt = Math.min(1 / 30, Math.max(0, now - last));
     last = now;
     draw(t, dt);
-    const home = out >= refs.length && cards.every((c) => c.h >= 1 && Math.hypot(c.x - c.o.x, c.y - c.o.y) < 0.6);
+    const home = t >= PULL_AT + PULL_S && out >= refs.length && cards.every((c) => c.h >= 1 && Math.hypot(c.x - c.o.x, c.y - c.o.y) < 0.6);
     if (landedAt == null && (home || t > LAST)) { landedAt = t; opts.onLand?.(); }
     if (landedAt != null) {
       canvas.style.opacity = String(1 - clamp01((t - landedAt) / FADE_S));
