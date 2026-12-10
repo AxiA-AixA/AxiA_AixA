@@ -118,6 +118,11 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
 .view-switch:has(button:last-child[aria-pressed="true"])::before { transform: translateX(100%); }
 .view-switch button { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; height: 30px; border: 0; background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
 .view-switch button[aria-pressed="true"] { color: var(--black); font-weight: 500; }
+/* Three choices (the map: Map · 3D · Grid) */
+.view-switch.three { grid-template-columns: repeat(3, 1fr); width: 246px; }
+.view-switch.three::before { width: calc((100% - 6px) / 3); }
+.view-switch.three:has(button:nth-child(2)[aria-pressed="true"])::before { transform: translateX(100%); }
+.view-switch.three:has(button:nth-child(3)[aria-pressed="true"])::before { transform: translateX(200%); }
 
 /* Sheet (feedback, new project): centred card over a dim page */
 .sheet-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, 0.6); }
@@ -161,6 +166,7 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
   .inspector.idle { display: none; }
   .inspector { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 70vh; border-radius: 14px 14px 0 0; }
   .view-switch { margin-left: 0; }
+  .view-switch.three { width: 210px; }
   .map-grid { padding: 210px var(--gap) var(--gap); }
   .feedback-form .fields.two { grid-template-columns: 1fr; }
 }
@@ -171,3 +177,9 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
 /* Ratings: question on the left, the 1–5 scale lined up on the right */
 .rating { display: grid; grid-template-columns: 1fr auto; }
 @media (max-width: 560px) { .rating { grid-template-columns: 1fr; } }
+
+/* AI analysis progress, along the top of every page (AnalysisBar.js) */
+.analysis-bar { position: fixed; inset: 0 0 auto 0; height: 2px; z-index: 60; pointer-events: none; }
+.analysis-fill { position: absolute; inset: 0; background: var(--text, #fff); opacity: .85; transform-origin: left; transition: transform .6s cubic-bezier(.2,.8,.2,1); }
+.analysis-label { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); padding: 3px 10px; font-size: 11px; border-radius: 999px; white-space: nowrap; }
+@media (prefers-reduced-motion: reduce) { .analysis-fill { transition: none; } }

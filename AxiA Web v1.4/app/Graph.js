@@ -7,23 +7,20 @@
 // the right, over the map. This file holds the React side: what is shown (filters, map or grid) and panels.
 // The rest lives in small modules:
 //   lib/graph/terms.js   grouping, search terms, suggestions (pure)
-//   lib/graph/layout.js  force layout with a quadtree (pure)
 //   lib/graph/thumbs.js  image loading into small decoded thumbnails
-//   app/graph/camera.js  world <-> screen, zoom, fit
-//   app/graph/draw.js    canvas drawing
-//   app/graph/input.js   mouse, wheel and touch
+//   lib/graph/layout.js  the force layout that spreads the map into an even disc (used by space.js)
+//   app/graph/space.js   the map as a space, seen in 3D or flattened to 2D
+//   app/Opening.js       the opening film before the map (app/graph/opening.js draws it)
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { KIND, countTerms, passes, suggest, termsOf } from "@/lib/graph/terms";
 import { lensTags } from "@/lib/spec";
-import { place, step } from "@/lib/graph/layout";
 import { loadThumb } from "@/lib/graph/thumbs";
 import { fetchLibrary } from "@/lib/client/library";
-import { camMoved, fitStep, toScreen } from "./graph/camera";
-import { drawMap } from "./graph/draw";
-import { attachInput } from "./graph/input";
+import { createSpace } from "./graph/space";
+import Opening from "./Opening";
 import RefGrid from "./shared/RefGrid";
 import { changeTags } from "./shared/tags";
 import { ChevronIcon, GridIcon, MapIcon, SettingsIcon } from "./shell/icons";
@@ -32,12 +29,8 @@ import HeadTools from "./shell/HeadTools";
 
 // Display settings (the sliders under Display).
 const TUNING = [
-  { key: "spread", label: "Spread (dot repulsion)", min: 20, max: 600, step: 10, value: 400 },
-  { key: "dot", label: "Image size", min: 6, max: 120, step: 1, value: 15 },
-  { key: "showAt", label: "Image shows from radius (px)", min: 3, max: 40, step: 1, value: 5 },
-  { key: "lens", label: "Lens reach (px)", min: 40, max: 400, step: 10, value: 220 },
-  { key: "lensGain", label: "Lens strength", min: 0, max: 2, step: 0.05, value: 0.15 },
-  { key: "hover", label: "Hover size (px)", min: 20, max: 200, step: 2, value: 64 },
+  { key: "dot", label: "Image size", min: 6, max: 40, step: 1, value: 15 },
+  { key: "hover", label: "Hover size (px)", min: 20, max: 200, step: 2, value: 72 },
   { key: "corner", label: "Corner radius (px)", min: 0, max: 30, step: 1, value: 8 },
 ];
 const DEFAULTS = Object.fromEntries(TUNING.map((t) => [t.key, t.value]));
@@ -48,9 +41,11 @@ const findSymbol = (byId) => byId.get(SYMBOL_ID) ?? [...byId.values()].find((n) 
 const GRID_MAX = 300; // grid cards at most (the closest first)
 const ENOUGH = 10;     // references a lens should show; fewer: ask for one tag fewer
 const POLL_MS = 5000;    // library refresh, so new analysis results move in live
-const LAYOUT_MS = 8;     // layout time per frame
-const STORE = "axia-tuning-symbol-3"; // new name: the old big-library settings don't carry over
+const STORE = "axia-tuning-3d-1"; // new name: the old big-library settings don't carry over
 const FILTERS = "axia-map-view"; // searched terms + map/grid, kept for this browser tab
+// The opening film plays each time the page is loaded (a refresh included), but not when you come
+// back to the map from another page of the app: this resets only with a page load.
+let openingPlayed = false;
 
 // The map state lives outside React (it changes every frame) and is kept while visiting other
 // pages, so coming back shows the same layout. Reset on reload.
@@ -62,6 +57,13 @@ const freshState = () => ({
 const readJSON = (store, key) => { try { return JSON.parse(store.getItem(key) ?? "null"); } catch { return null; } };
 
 // lens: a project id (/map?lens=…) to see the map through that project; none: the AxiA symbol.
+// A small cube for the 3D view (same stroke as the other view icons).
+const CubeIcon = () => (
+  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
+    <path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z" /><path d="M2.5 5 8 8.2 13.5 5M8 8.2v6" />
+  </svg>
+);
+
 export default function Graph({ lens }) {
   const router = useRouter();
   const canvasRef = useRef(null);
@@ -71,7 +73,7 @@ export default function Graph({ lens }) {
   const [zoom, setZoom] = useState(1);
   const [tune, setTune] = useState(DEFAULTS);
   const [panelOpen, setPanelOpen] = useState(false); // the Display settings, opened with ⚙
-  // What is shown: sel = searched terms; mode = "map" or "grid".
+  // What is shown: sel = searched terms; mode = "map" (3D), "flat" (2D) or "grid".
   const [view, setView] = useState({ sel: [], mode: "map" });
   const [shownEntries, setShownEntries] = useState([]); // for the grid view
   const [terms, setTerms] = useState([]);        // [[term, count]] among shown images
@@ -84,6 +86,9 @@ export default function Graph({ lens }) {
   const [lensOpen, setLensOpen] = useState(false); // the "Viewing" list
   const [recent, setRecent] = useState([]);        // recent projects, for that list
   const dockRef = useRef(null);
+  const spaceRef = useRef(null);                 // the 3D view (graph/space.js)
+  const [opening, setOpening] = useState(false);  // the opening film is playing
+  const [hint, setHint] = useState(false);        // "how to move it", for a few seconds after the start
   const projRef = useRef(null);                  // the lens project ({ name, word, refs, edits }), or null
   const tagsRef = useRef([]);                    // the ring's tags now (see rebuild)
 
@@ -92,6 +97,7 @@ export default function Graph({ lens }) {
   const tuneRef = useRef(tune); tuneRef.current = tune;
   const detailRef = useRef(detail); detailRef.current = detail;
   g.current.dirty = true; // any re-render (settings, filters, panels) redraws once
+  g.current.view3d = view.mode !== "grid"; // the space (3D or 2D) takes the canvas's mouse
 
   // ---------- what is shown ----------
   // Recompute the shown nodes and their links; `heat` lets the layout move again.
@@ -139,13 +145,13 @@ export default function Graph({ lens }) {
       const a = -Math.PI / 2 + (i * 2 * Math.PI) / hubs.length;
       Object.assign(h, { x: R * Math.cos(a), y: R * Math.sin(a) });
     });
-    for (const n of shown) if (n.x == null || Number.isNaN(n.x)) place(n, n.parents[0]); // new: next to a tag
     if (sym) sym.pinned = false; // a reference like any other, unless it is the centre
     if (centre) { // the centre stays put, a line to each of its tags
       Object.assign(centre, { parents: hubs, x: 0, y: 0, vx: 0, vy: 0, pinned: true });
       if (proj) Object.assign(centre, { id: proj.name, kids: projRefs });
     }
     s.nodes = [...shown, ...hubs, ...(centre ? [centre] : [])];
+    s.centre = centre;
     s.userCam = false;
     s.dirty = true;
     s.heat = Math.max(s.heat, heat);
@@ -163,7 +169,11 @@ export default function Graph({ lens }) {
   function thumb(n) {
     if (n.loading) return;
     n.loading = true;
-    if (n.entry) loadThumb(n, [n.entry.thumb, n.entry.image], () => { g.current.dirty = true; });
+    // Straight from the analyser (fast); if this browser can't reach it (another device, a sandboxed
+    // browser), the same image through this server.
+    const file = (u) => u?.split("/").pop();
+    if (n.entry) loadThumb(n, [n.entry.thumb, n.entry.image, file(n.entry.thumb) && `/api/img/${file(n.entry.thumb)}?thumb=1`, file(n.entry.image) && `/api/img/${file(n.entry.image)}`],
+      () => { g.current.dirty = true; });
   }
   // A tag shows its references in the grid; a project in the centre opens the project.
   const openTag = (hub) => (hub.center ? router.push(`/project/${projRef.current.id}`)
@@ -216,7 +226,10 @@ export default function Graph({ lens }) {
     // Settings are remembered per browser; the view per tab.
     setTune({ ...DEFAULTS, ...readJSON(localStorage, STORE) });
     const saved = readJSON(sessionStorage, FILTERS);
-    if (saved && Array.isArray(saved.sel)) { viewRef.current = { ...viewRef.current, sel: saved.sel, mode: saved.mode === "grid" ? "grid" : "map" }; setView(viewRef.current); }
+    if (saved && Array.isArray(saved.sel)) { viewRef.current = { ...viewRef.current, sel: saved.sel, mode: ["grid", "flat"].includes(saved.mode) ? saved.mode : "map" }; setView(viewRef.current); }
+    // The opening film: on every page load, not for people who ask for less motion.
+    if (!openingPlayed && !matchMedia("(prefers-reduced-motion: reduce)").matches) startOpening();
+    else showHint();
 
     if (s.byId.size) { // back from another page: the kept layout as it was
       const userCam = s.userCam;
@@ -264,25 +277,24 @@ export default function Graph({ lens }) {
     setTune(DEFAULTS);
     try { localStorage.removeItem(STORE); } catch {}
     tuneRef.current = DEFAULTS;
-    const s = g.current;
-    for (const n of s.byId.values()) if (n.id !== SYMBOL_ID) n.pinned = false;
-    rebuild(1);
+    spaceRef.current?.reset();
   }
 
-  // Opening an image: the panel covers the right of the window, so move the map (not refit it) until
-  // the clicked dot sits in the middle of what's left.
-  function openDetail(e) {
-    setDetail(e);
-    const s = g.current, n = s.byId.get(e.id), canvas = canvasRef.current;
-    if (!n || n.x == null || viewRef.current.mode === "grid" || !canvas) return;
-    const panel = Math.max(280, Math.min(Math.min(480, Math.max(320, innerWidth * 0.3)), (innerWidth - 640) / 2 - 24)); // .stage .inspector in shell.css
-    const free = canvas.clientWidth - (panel + 24);
-    const p = toScreen(s.cam, canvas, n);
-    if (p.x < free - 40) return;
-    s.cam = { ...s.cam, x: s.cam.x + (p.x - free / 2) / s.cam.k };
-    s.userCam = true; s.dirty = true;
-  }
+  const openDetail = (e) => setDetail(e);
   const closeDetail = () => setDetail(null);
+
+  // ---------- opening film ----------
+  // The map is laid out underneath but waits (s.holdIntro); as the film hands over, it fades in.
+  function startOpening() {
+    g.current.holdIntro = true;
+    if (viewRef.current.mode === "grid") { viewRef.current = { ...viewRef.current, mode: "map" }; setView(viewRef.current); }
+    setOpening(true);
+  }
+  const openingLand = () => { g.current.holdIntro = false; spaceRef.current?.sleep(); };
+  const openingEnd = () => { openingPlayed = true; g.current.holdIntro = false; setOpening(false); showHint(); };
+
+  // How to move it, for a few seconds when the map opens.
+  function showHint() { setHint(true); setTimeout(() => setHint(false), 9000); }
   const openRef = useRef(openDetail); openRef.current = openDetail;
   const tagRef = useRef(openTag); tagRef.current = openTag;
   const loadRef = useRef(() => {});
@@ -306,55 +318,37 @@ export default function Graph({ lens }) {
   }
   const closeRef = useRef(closeDetail); closeRef.current = closeDetail;
 
-  // ---------- canvas loop: layout, camera, draw only when something changed ----------
+  useEffect(() => { spaceRef.current?.setFlat(view.mode === "flat"); }, [view.mode]);
+
+  // ---------- canvas loop: the map is drawn as a space, 3D or 2D (graph/space.js) ----------
   useEffect(() => {
-    const canvas = canvasRef.current, ctx = canvas.getContext("2d"), s = g.current;
+    const canvas = canvasRef.current, s = g.current;
     const css = getComputedStyle(document.documentElement), colors = {};
     const color = (v) => (colors[v] ??= css.getPropertyValue(v).trim());
-    const phone = () => canvas.clientWidth <= 640;
-    // What covers the map: the header row on top, the dock (and the chosen tags) at the bottom. (The
-    // image panel opens over the map without refitting it; see openDetail.)
+    // What covers the map: the header row on top, the dock (and the chosen tags) at the bottom.
     const covered = () => ({
-      side: 0, top: document.querySelector(".app-head")?.getBoundingClientRect().bottom ?? 0,
+      top: document.querySelector(".app-head")?.getBoundingClientRect().bottom ?? 0,
       bottom: dockRef.current ? canvas.clientHeight - dockRef.current.getBoundingClientRect().top : 0,
-    });    const hubR = () => Math.max(14, Math.min(26, 20 * s.cam.k)); // tag circles, px
-    const pos = (n) => toScreen(s.cam, canvas, n);
-    const hubAt = (m) => m && s.nodes.findLast((n) => n.hub && Math.hypot(pos(n).x - m.x, pos(n).y - m.y) <= Math.max(hubR(n), 10));
-    // Hub circles keep a screen-px gap; the zoom used is floored so it can't feed back into fitting
-    // (wider gap -> zoom out -> wider gap). Far out, many hubs may overlap a little.
-    const hubGap = (a, b) => (hubR(a) + hubR(b) + 36) / Math.max(s.cam.k, phone() ? 0.03 : 0.08);
+    });
+    const space = createSpace(canvas, s, {
+      color, tune: () => tuneRef.current, covered,
+      picked: () => (detailRef.current && s.byId.get(detailRef.current.id)) || null,
+      onOpen: (e) => openRef.current(e), onHub: (h) => tagRef.current(h), onEmpty: () => closeRef.current(),
+    });
+    spaceRef.current = space;
+    space.setFlat(viewRef.current.mode === "flat");
 
     let raf;
     const frame = () => {
-      if (viewRef.current.mode === "grid") { raf = requestAnimationFrame(frame); return; } // the map is hidden
-      const start = performance.now(), settings = { spread: tuneRef.current.spread, hubGap };
-      let moving = step(s, settings);
-      while (moving && !s.dragged && performance.now() - start < LAYOUT_MS) step(s, settings);
-
-      let fitted = false;
-      if (!s.userCam && s.nodes.length) { // keep every dot in view until the user zooms or drags
-        const before = s.cam;
-        s.cam = fitStep(s.cam, canvas, s.nodes, {
-          pad: 2 * tuneRef.current.dot * s.cam.k + 80, // room for the images around the ring
-          ...covered(), // where the panels cover the map
-        });
-        fitted = camMoved(before, s.cam);
-        if (Math.abs(s.cam.k - s.shownK) > 0.01) { s.shownK = s.cam.k; setZoom(s.cam.k); }
-      }
-      const resized = canvas.width !== canvas.clientWidth * (devicePixelRatio || 1);
-      if (moving || fitted || resized || s.dirty || s.animating) {
-        s.dirty = false;
-        const open = detailRef.current && s.byId.get(detailRef.current.id);
-        drawMap(ctx, { canvas, s, t: tuneRef.current, color, hubR, hubAt, pos, picked: open && s.nodes.includes(open) ? open : null });
-      }
+      if (viewRef.current.mode === "grid") space.sleep(); // the map is hidden; it plays its entrance again on return
+      else space.frame();
       raf = requestAnimationFrame(frame);
     };
     frame();
 
-    const detach = attachInput(canvas, s, { hubAt, onOpen: (e) => openRef.current(e), onHub: (h) => tagRef.current(h), onEmpty: () => closeRef.current(), onZoom: setZoom });
     const onKey = (e) => { if (e.key === "Escape") closeRef.current(); };
     addEventListener("keydown", onKey);
-    return () => { cancelAnimationFrame(raf); detach(); removeEventListener("keydown", onKey); };
+    return () => { cancelAnimationFrame(raf); space.detach(); removeEventListener("keydown", onKey); };
   }, []);
 
   // ---------- panels ----------
@@ -414,8 +408,9 @@ export default function Graph({ lens }) {
       {/* In the header row: map or grid, display settings */}
       <HeadTools>
         <span className="head-spacer" />
-        <div className="view-switch glass" role="group" aria-label="View">
-          <button type="button" aria-pressed={view.mode !== "grid"} onClick={() => changeView({ mode: "map" })}><MapIcon />Map</button>
+        <div className="view-switch three glass" role="group" aria-label="View">
+          <button type="button" aria-pressed={view.mode === "map"} onClick={() => changeView({ mode: "map" })} title="The map in space: drag to turn, scroll to zoom"><CubeIcon />3D</button>
+          <button type="button" aria-pressed={view.mode === "flat"} onClick={() => changeView({ mode: "flat" })} title="The same map, flat: drag to move, scroll to zoom"><MapIcon />2D</button>
           <button type="button" aria-pressed={view.mode === "grid"} onClick={() => changeView({ mode: "grid" })}><GridIcon />Grid</button>
         </div>
         <div className="tune-pick">
@@ -423,7 +418,7 @@ export default function Graph({ lens }) {
             onClick={() => setPanelOpen(!panelOpen)}><SettingsIcon /></button>
           {panelOpen && (
             <section className="tuning pop" aria-label="Display settings">
-              <h2>Display <span>· zoom {zoom.toFixed(2)}</span></h2>
+              <h2>Display</h2>
               {TUNING.map((p) => (
                 <label key={p.key}>
                   <span>{p.label}</span>
@@ -434,8 +429,9 @@ export default function Graph({ lens }) {
                 </label>
               ))}
               <div className="tuning-actions">
-                <button type="button" className="btn" onClick={() => { g.current.userCam = false; }}>Fit view</button>
-                <button type="button" className="btn" title="Unpin dots you moved and lay the map out again" onClick={resetLayout}>Reset</button>
+                <button type="button" className="btn" onClick={() => spaceRef.current?.reset()}>Reset view</button>
+                <button type="button" className="btn" title="Display settings back to their defaults" onClick={resetLayout}>Reset</button>
+                <button type="button" className="btn" onClick={() => { setPanelOpen(false); startOpening(); }}>Play opening</button>
               </div>
             </section>
           )}
@@ -444,6 +440,11 @@ export default function Graph({ lens }) {
 
       {/* Bottom centre, over the map: what it's seen through and the tag filter; the chosen tags above */}
       <div className="map-dock" ref={dockRef}>
+        {view.mode !== "grid" && (
+          <p className="muted" aria-hidden={!hint} style={{ textAlign: "center", fontSize: 12, marginBottom: 8, opacity: hint ? 1 : 0, transition: "opacity 0.8s", pointerEvents: "none" }}>
+            {view.mode === "flat" ? "Click an image to open it · drag an image to move it · drag empty space or right-drag to move the map · scroll to zoom · double-click to reset" : "Click an image to open it · drag an image to move it · right-drag to move the map · middle-drag (or Shift+drag) to turn · scroll to zoom · double-click to reset"}
+          </p>
+        )}
         {(project || view.sel.length > 0) && (
           <div className="tag-chips">
             {project && lensInfo.tags.map((t) => (
@@ -510,6 +511,8 @@ export default function Graph({ lens }) {
           <RefDetail entry={detail} onClose={closeDetail} isOn={(t) => view.sel.includes(t)} onTag={toggleTerm} />
         </aside>
       )}
+
+      {opening && <Opening onLand={openingLand} onEnd={openingEnd} />}
 
       {symbolMissing && symbolAdd !== "adding" && (
         <div className="empty">

@@ -4,8 +4,8 @@ set PYTHONUTF8=1
 cd /d "%~dp0"
 where python > NUL 2> NUL
 if errorlevel 1 goto nopython
-python -c "import PIL" 2> NUL
-if errorlevel 1 python -m pip install --quiet pillow
+python -c "import PIL, certifi" 2> NUL
+if errorlevel 1 python -m pip install --quiet pillow certifi
 python app.py
 pause
 exit /b

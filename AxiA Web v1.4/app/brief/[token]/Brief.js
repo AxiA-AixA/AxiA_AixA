@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { imgUrl } from "@/lib/axia";
 import { VOTES } from "@/lib/spec";
 import { AxiaLogotype, AxiaSymbol } from "../../Brand";
@@ -18,6 +18,10 @@ export default function Brief({ token }) {
 
   useEffect(() => {
     fetch(`/api/brief/${token}`).then((r) => (r.ok ? r.json() : Promise.reject())).then(setB).catch(() => setMissing(true));
+    // Count this opening for the designer (once per browser for "people"; no personal data).
+    let visitor = "";
+    try { visitor = localStorage.getItem("axia-visitor") ?? ""; if (!visitor) { visitor = crypto.randomUUID().replace(/-/g, ""); localStorage.setItem("axia-visitor", visitor); } } catch {}
+    fetch(`/api/brief/${token}/open`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ visitor }) }).catch(() => {});
     try {
       const d = JSON.parse(localStorage.getItem(draftKey) ?? "null");
       if (d) { setAnswers(d.answers ?? {}); setName(d.name ?? ""); }
@@ -102,6 +106,7 @@ export default function Brief({ token }) {
           </p>
         </div>
       </form>
+      <ClientRefs token={token} refs={b.clientRefs ?? []} onChange={(clientRefs) => setB({ ...b, clientRefs })} />
       {state === "sent" && <ClientFeedback token={token} name={name} />}
     </section>
   );
@@ -125,5 +130,78 @@ function ClientFeedback({ token, name }) {
       <input className="note" value={f.comment} onChange={(e) => setF({ ...f, comment: e.target.value })} placeholder="Anything that would make it better?" />
       <button className="btn" disabled={!f.clear && !f.quick && !f.comment.trim()}>Send to the AxiA team</button>
     </form>
+  );
+}
+
+// The client's own references: images or links they want the designer to see. They stay with this
+// project only (not in anyone's library). Drop, choose files, paste a link, or ⌘V a screenshot.
+function ClientRefs({ token, refs, onChange }) {
+  const [link, setLink] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(0);
+  const [error, setError] = useState("");
+  const [over, setOver] = useState(false);
+  const fileInput = useRef(null);
+  const src = (f) => `/api/brief/${token}/refs/${encodeURIComponent(f)}`;
+
+  async function send(body, type, query = "") {
+    setBusy((n) => n + 1); setError("");
+    try {
+      const res = await fetch(`/api/brief/${token}/refs${query}`, { method: "POST", headers: { "content-type": type }, body });
+      const d = await res.json();
+      if (d.clientRefs) onChange(d.clientRefs);
+      if (d.error) setError(d.error);
+      return res.ok;
+    } catch { setError("That didn't go through. Check your connection and try again."); return false; }
+    finally { setBusy((n) => n - 1); }
+  }
+  const addFiles = async (files) => {
+    const images = [...files].filter((f) => f.type.startsWith("image/"));
+    if (!images.length) { setError("Only images can be added (JPG, PNG, WebP or GIF)."); return; }
+    for (const f of images) await send(f, f.type, `?name=${encodeURIComponent(f.name || "image")}&note=${encodeURIComponent(note)}`);
+    setNote("");
+  };
+  async function addLink(e) {
+    e.preventDefault();
+    if (await send(JSON.stringify({ url: link.trim(), note }), "application/json")) { setLink(""); setNote(""); }
+  }
+  async function remove(file) {
+    const d = await fetch(`/api/brief/${token}/refs?file=${encodeURIComponent(file)}`, { method: "DELETE" }).then((r) => r.json()).catch(() => null);
+    if (d?.clientRefs) onChange(d.clientRefs);
+  }
+  useEffect(() => {
+    const onPaste = (e) => { const f = [...(e.clipboardData?.files ?? [])]; if (f.length) { e.preventDefault(); addFiles(f); } };
+    addEventListener("paste", onPaste);
+    return () => removeEventListener("paste", onPaste);
+  });
+
+  return (
+    <section className={`client-refs glass${over ? " over" : ""}`} aria-labelledby="client-refs-h"
+      onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
+      onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); }}>
+      <h3 id="client-refs-h">Add your own references <span className="muted">optional</span></h3>
+      <p className="muted">Images that show what you mean. Only your designer sees them, with this project.</p>
+      <form onSubmit={addLink} className="client-refs-add">
+        <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="Paste an image, Pinterest or Instagram link" aria-label="Reference link" />
+        <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What you like about it (optional)" aria-label="Note" />
+        <button className="btn primary" disabled={!link.trim() || busy > 0}>Add</button>
+        <button type="button" className="btn" onClick={() => fileInput.current?.click()} disabled={busy > 0}>Upload images</button>
+        <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ""; }} />
+      </form>
+      {error && <p className="error" role="alert">{error}</p>}
+      {(refs.length > 0 || busy > 0) && (
+        <ul className="client-refs-grid">
+          {refs.map((r) => (
+            <li key={r.file} title={r.note}>
+              <img src={src(r.file)} alt={r.note || "Your reference"} loading="lazy" />
+              {r.note && <span className="client-ref-note">{r.note}</span>}
+              <button type="button" className="ref-x" onClick={() => remove(r.file)} aria-label="Remove">×</button>
+            </li>
+          ))}
+          {busy > 0 && <li className="uploading"><span className="ref-state">Importing…</span></li>}
+        </ul>
+      )}
+      {refs.length === 0 && !busy && <p className="muted drop-hint">or drop images here</p>}
+    </section>
   );
 }

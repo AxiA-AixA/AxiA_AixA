@@ -146,8 +146,8 @@ function towardLit(hex, k) {
   return `rgb(${[n >> 16, (n >> 8) & 255, n & 255].map((v) => Math.round(v + (LIT - v) * k))})`;
 }
 
-// Draw the centre square of an image into a size×size box.
-function drawCover(ctx, img, x, y, size) {
+// Draw the centre square of an image into a size×size box. (Also used by the 3D view.)
+export function drawCover(ctx, img, x, y, size) {
   const { w, h } = sizeOf(img), side = Math.min(w, h);
   ctx.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, x, y, size, size);
 }

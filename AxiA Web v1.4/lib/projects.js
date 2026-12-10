@@ -15,6 +15,9 @@ import path from "node:path";
 //   custom: [{ key, text }],           // points the designer added by hand
 //   shared: null | { token, at, items: [specItem] },  // the brief as the client sees it (a snapshot)
 //   responses: [{ at, name, items: { [key]: { vote, comment } } }],
+//   opens: { count, visitors: [id], first, last },   // how often the client link was opened, and by how many browsers
+//   clientRefs: [{ file, note, name, url, at }],     // images the client added on the brief page; kept in
+//                                                    // data/project-files/<project id>/, never in the library
 //   created, updated
 // }
 const root = /*turbopackIgnore: true*/ process.cwd();
@@ -72,6 +75,7 @@ export function deleteProject(id) {
   const list = readProjects();
   const next = list.filter((p) => p.id !== id);
   write(next);
+  try { fs.rmSync(projectDir(id), { recursive: true, force: true }); } catch {} // the client's references go with it
   return next.length !== list.length;
 }
 
@@ -104,6 +108,62 @@ export function addResponse(token, { name, items }) {
   }
   p.responses.push({ at: now(), name: String(name ?? "").slice(0, 80), items: clean });
   p.updated = now();
+  write(list);
+  return p;
+}
+
+// ---------- the client's side: opening the link, adding their own references ----------
+
+// The client opened the brief. visitor: a random id their browser keeps, so people are counted once.
+export function recordOpen(token, visitor) {
+  const list = readProjects();
+  const p = list.find((x) => x.shared?.token === token);
+  if (!p) return null;
+  const o = p.opens ?? { count: 0, visitors: [], first: now(), last: null };
+  o.count += 1;
+  o.last = now();
+  const v = String(visitor ?? "").replace(/[^a-z0-9]/gi, "").slice(0, 32);
+  if (v && !o.visitors.includes(v) && o.visitors.length < 500) o.visitors.push(v);
+  p.opens = o;
+  write(list);
+  return o;
+}
+
+// Where a project's own files go (the client's references). Not the library: they belong to this project.
+export const projectDir = (id) => path.join(root, "data/project-files", id.replace(/[^a-f0-9]/g, ""));
+export const CLIENT_REFS_MAX = 40;
+const IMAGE_EXT = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/gif": ".gif" };
+export const extFor = (type) => IMAGE_EXT[String(type).split(";")[0].trim().toLowerCase()] ?? null;
+
+// Save image bytes the client added. -> the project, or null (no such brief). Throws a message for the client.
+export function addClientRef(token, { bytes, type, name = "", url = "", note = "" }) {
+  const list = readProjects();
+  const p = list.find((x) => x.shared?.token === token);
+  if (!p) return null;
+  const ext = extFor(type);
+  if (!ext) throw new Error("Only JPG, PNG, WebP or GIF images can be added.");
+  if (bytes.length < 1000) throw new Error("That image is too small to read.");
+  if (bytes.length > 15_000_000) throw new Error("That image is over 15 MB.");
+  p.clientRefs ??= [];
+  if (p.clientRefs.length >= CLIENT_REFS_MAX) throw new Error(`You can add up to ${CLIENT_REFS_MAX} images.`);
+  const file = crypto.createHash("sha1").update(bytes).digest("hex").slice(0, 16) + ext;
+  if (!p.clientRefs.some((r) => r.file === file)) {
+    fs.mkdirSync(projectDir(p.id), { recursive: true });
+    fs.writeFileSync(path.join(projectDir(p.id), file), bytes);
+    p.clientRefs.push({ file, note: String(note).slice(0, 300), name: String(name).slice(0, 80), url: String(url).slice(0, 500), at: now() });
+    p.updated = now();
+    write(list);
+  }
+  return p;
+}
+
+// Remove one of the client's references (the client on the brief page, or the designer).
+export function removeClientRef(project, file) {
+  const list = readProjects();
+  const p = list.find((x) => x.id === project.id);
+  if (!p) return null;
+  p.clientRefs = (p.clientRefs ?? []).filter((r) => r.file !== file);
+  try { fs.unlinkSync(path.join(projectDir(p.id), path.basename(file))); } catch {}
   write(list);
   return p;
 }

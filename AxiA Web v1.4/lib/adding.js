@@ -10,6 +10,7 @@ import { addFile, addImage, addLink } from "./axia.js";
 export function friendly(msg = "", url = "") {
   if (/fetch failed|ECONNREFUSED/i.test(msg)) return "The AI analyser (axia-prototype) is off. Start it and try again.";
   if (/instagram\.com/.test(url) && /login|preview|HTTP Error|urlopen|timed out/i.test(msg)) return "Instagram didn't show this post without a login. Right-click the image with the AxiA extension instead.";
+  if (/CERTIFICATE_VERIFY_FAILED|certificate verify failed/i.test(msg)) return "This computer couldn't check the site's security certificate. Close AxiA and open it again with the launcher (it installs certifi, which fixes this).";
   if (/urlopen|Tunnel|timed out|HTTP Error|Name or service|SSL|login/i.test(msg)) return "Couldn't open that link. The site may need a login: right-click the image with the AxiA extension, or save it and drop it here.";
   if (/too small|empty/i.test(msg)) return "That image is too small to read.";
   return msg.slice(0, 200);

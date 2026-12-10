@@ -77,7 +77,10 @@ export function attachInput(canvas, s, { hubAt, onOpen, onHub, onEmpty = () => {
   const onLeave = (e) => { if (e.pointerType === "touch") return; s.mouse = null; s.dirty = true; drag = null; s.dragged = null; };
   const onCancel = (e) => { fingers.delete(e.pointerId); pinch = null; drag = null; s.dragged = null; };
 
-  const listeners = { wheel: onWheel, pointerdown: onDown, pointermove: onMove, pointerup: onUp, pointerleave: onLeave, pointercancel: onCancel };
+  // While the 3D view is on (s.view3d) its own input (graph/space.js) handles the canvas.
+  const flat = (fn) => (e) => { if (!s.view3d) fn(e); };
+  const listeners = Object.fromEntries(Object.entries({ wheel: onWheel, pointerdown: onDown, pointermove: onMove, pointerup: onUp, pointerleave: onLeave, pointercancel: onCancel })
+    .map(([type, fn]) => [type, flat(fn)]));
   for (const [type, fn] of Object.entries(listeners)) canvas.addEventListener(type, fn, type === "wheel" ? { passive: false } : undefined);
   return () => { for (const [type, fn] of Object.entries(listeners)) canvas.removeEventListener(type, fn); };
 }
