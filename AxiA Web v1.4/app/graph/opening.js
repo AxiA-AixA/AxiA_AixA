@@ -21,14 +21,14 @@
 
 const LOGO_IN = 0.3;          // s: the symbol appears
 const POUR_AT = 0.28;         // s: the shower starts
-const POUR_S = 0.8;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
+const POUR_S = 0.6;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
 const NEAR = [0.65, 3.0];       // perspective scale of a card: far … near (most are middling, a few come very close)
-const TAU = 0.2;              // s: braking time constant — longer than the film's, so cards glide rather than snap
-const KICK = [5.5, 8];         // leaving speed, in card-spacings a second (the generator's)
-const ORBIT = 150;            // px: how far the camera drifts sideways at the start (near cards shift more than far ones)
+const TAU = 0.12;             // s: braking time constant (the film's, as in the generator)
+const KICK = [7, 11];         // leaving speed, in card-spacings a second (the generator's)
+const ORBIT = 90;            // px: how far the camera drifts sideways at the start (near cards shift more than far ones)
 const LINE_REF = 0.07, LINE_CENTRE = 0.12; // the map's line strengths (2D)
 const GAP = 6;                // px on screen between knocking cards
-const HOME_AFTER = 0.14;       // s after leaving: starts drifting to its place on the map
+const HOME_AFTER = 0.35;       // s after leaving: starts drifting to its place on the map
 const HOME_S = 1.6;           // s: drifting fully in
 const ZOOM_IN = 5.2;            // the camera starts this close in…
 const PULL_AT = 0.38, PULL_S = 2.15; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
@@ -61,7 +61,7 @@ export function createOpening(canvas, targets, opts = {}) {
   const cam = (t) => { const e = easeInOutCubic(clamp01((t - PULL_AT) / PULL_S)); return { Z: ZOOM_IN + (1 - ZOOM_IN) * e, k: 1 - e }; };
 
   function emit(t) {
-    const due = Math.min(refs.length, Math.ceil(refs.length * clamp01((t - POUR_AT) / POUR_S) ** 0.6)); // streams out of the middle
+    const due = Math.min(refs.length, Math.ceil(refs.length * Math.sqrt(clamp01((t - POUR_AT) / POUR_S)))); // streams out of the middle
     while (out < due) {
       const o = refs[out++], tx = o.x - cx, ty = o.y - cy;
       const a = Math.atan2(ty, tx) + (Math.random() - 0.5) * 0.8; // towards its place, loosely
