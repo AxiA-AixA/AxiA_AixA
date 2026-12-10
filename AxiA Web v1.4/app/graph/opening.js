@@ -19,15 +19,15 @@
 
 const LOGO_IN = 0.3;          // s: the symbol appears
 const POUR_AT = 0.28;         // s: the shower starts
-const POUR_S = 0.85;          // s: how long it pours (most of it early)
+const POUR_S = 0.6;           // s: how long it pours, most of it early (the generator's default)
 const TAU = 0.12;             // s: braking time constant (the film's)
-const HOME_AFTER = 0.3;       // s after leaving: starts homing in on its place
-const HOME_S = 0.55;          // s: homing fully in
-const FLY = 1.6;              // while flying a card is this many times its size on the map (min 18 px, before the zoom)
-const ZOOM_IN = 3.2;          // the camera starts this close in…
-const PULL_AT = 0.55, PULL_S = 1.9; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
+const KICK = [7, 11];         // leaving speed, in card-spacings a second (the generator's)
+const HOME_AFTER = 0.5;       // s after leaving: starts drifting to its place on the map
+const HOME_S = 1.3;           // s: drifting fully in
+const ZOOM_IN = 3;            // the camera starts this close in…
+const PULL_AT = 0.7, PULL_S = 1.8; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
 const FADE_S = 0.35;          // s: the overlay fades once the map has taken over
-const LAST = PULL_AT + PULL_S + 0.6; // s: hand over by then at the latest
+const LAST = PULL_AT + PULL_S + 0.8; // s: hand over by then at the latest
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOutCubic = (v) => 1 - (1 - v) ** 3;
@@ -46,51 +46,58 @@ export function createOpening(canvas, targets, opts = {}) {
   const cards = [];
   let last = start, raf = 0, landedAt = null, out = 0;
 
+  // Everything below is on screen. A card's free flight is the generator's shower exactly (same
+  // kick, same braking, same shoves, same growth out of the click point), at the size the card has
+  // through the zoomed-in camera. Then it drifts to where the camera shows its map place, and that
+  // place itself comes in as the camera pulls back — so it ends exactly on the map.
+  const Z0 = ZOOM_IN;
+  const place = (c, Z) => ({ x: cx + (c.o.x - cx) * Z, y: cy + (c.o.y - cy) * Z, size: c.o.size * Z });
+
   function emit(t) {
     const due = Math.min(refs.length, Math.ceil(refs.length * Math.sqrt(clamp01((t - POUR_AT) / POUR_S)))); // a burst, then a trickle
     while (out < due) {
-      const o = refs[out++], dx = o.x - cx, dy = o.y - cy, dist = Math.hypot(dx, dy) || 1;
-      // aimed at its place: with speed dying away at TAU it would stop right there (a little scatter)
-      const a = Math.atan2(dy, dx) + (Math.random() - 0.5) * 0.35, speed = (dist / TAU) * (0.85 + Math.random() * 0.3);
-      cards.push({ o, x: cx, y: cy, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, born: t, fly: Math.max(18, o.size * FLY) });
+      const o = refs[out++], k = out;
+      const a = Math.atan2(o.y - cy, o.x - cx) + (Math.random() - 0.5) * 0.6; // towards its place, loosely
+      const size = o.size * Z0, speed = size * 2.2 * (KICK[0] + Math.random() * (KICK[1] - KICK[0]));
+      cards.push({ o, k, fx: cx + Math.cos(a) * 2, fy: cy + Math.sin(a) * 2, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, born: t, g: 0.32, h: 0, px: null, py: null });
     }
   }
 
   function step(t, dt) {
-    const damp = Math.exp(-dt / TAU), ease = 1 - Math.exp(-(dt * 1000) / 130);
+    const damp = Math.exp(-dt / TAU), Z = zoomAt(t);
     for (const c of cards) {
-      c.h = easeOutCubic(clamp01((t - c.born - HOME_AFTER) / HOME_S)); // 0 flying free … 1 at home
       c.vx *= damp; c.vy *= damp;
-      c.x += c.vx * dt; c.y += c.vy * dt;
-      if (c.h > 0) { const k = ease * c.h; c.x += (c.o.x - c.x) * k; c.y += (c.o.y - c.y) * k; c.vx *= 1 - c.h; c.vy *= 1 - c.h; }
-      const grow = easeOutCubic(clamp01((t - c.born) / 0.25));
-      c.size = (0.35 + 0.65 * grow) * (c.fly + (c.o.size - c.fly) * c.h); // small out of the symbol, big in flight, map size at home
+      c.fx += c.vx * dt; c.fy += c.vy * dt;
+      c.g = 1 - (1 - c.g) * Math.exp(-dt / 0.16); // grows out of the symbol, as in the generator
+      c.h = easeInOutCubic(clamp01((t - c.born - HOME_AFTER) / HOME_S)); // 0 free … 1 on its place
+      const p = place(c, Z);
+      c.size = p.size * c.g;
+      c.x = c.fx + (p.x - c.fx) * c.h; c.y = c.fy + (p.y - c.fy) * c.h;
     }
-    // shoves, between cards still flying (spatial grid, so hundreds stay quick)
-    const cell = 48, grid = new Map();
-    cards.forEach((c, i) => { if (c.h < 1) { const k = `${Math.floor(c.x / cell)},${Math.floor(c.y / cell)}`; (grid.get(k) ?? grid.set(k, []).get(k)).push(i); } });
-    for (let pass = 0; pass < 3; pass++) {
-      for (const [k, list] of grid) {
-        const [gx, gy] = k.split(",").map(Number);
-        for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
-          const other = grid.get(`${gx + ox},${gy + oy}`);
-          if (!other) continue;
-          for (const i of list) for (const j of other) {
-            if (j <= i) continue;
-            const a = cards[i], b = cards[j], free = (1 - a.h) * (1 - b.h), r = ((a.size + b.size) / 2) * 0.55 + 2;
-            if (free <= 0.02) continue;
-            let dx = b.x - a.x, dy = b.y - a.y;
-            if (Math.abs(dx) >= r || Math.abs(dy) >= r) continue;
-            let dist = Math.hypot(dx, dy);
-            if (dist < 0.5) { dx = Math.cos(2.399 * j); dy = Math.sin(2.399 * j); dist = 1; }
-            const ux = dx / dist, uy = dy / dist, need = (Math.min(r / (Math.abs(ux) || 1e-6), r / (Math.abs(uy) || 1e-6)) - dist) * free;
-            if (need <= 0) continue;
-            const wa = 0.5 + 0.3 * Math.sign(Math.hypot(b.vx, b.vy) - Math.hypot(a.vx, a.vy)), ma = need * wa, mb = need * (1 - wa);
-            a.x -= ux * ma * 0.5; a.y -= uy * ma * 0.5; b.x += ux * mb * 0.5; b.y += uy * mb * 0.5;
-            if (dt > 0) for (const [c, m, sx, sy] of [[a, ma, -ux, -uy], [b, mb, ux, uy]]) { // the shove carries on outward only
-              const qx = c.x - cx, qy = c.y - cy, ql = Math.hypot(qx, qy) || 1, o = (sx * qx + sy * qy) / ql;
-              if (o > 0) { const add = (m * o * 0.55) / dt; c.vx += (qx / ql) * add; c.vy += (qy / ql) * add; }
-            }
+    // shoves between free cards (the generator's: separate along the centre line, push kept as outward speed)
+    const cell = 80, grid = new Map();
+    cards.forEach((c, i) => { if (c.h < 1) { const k = `${Math.floor(c.fx / cell)},${Math.floor(c.fy / cell)}`; (grid.get(k) ?? grid.set(k, []).get(k)).push(i); } });
+    for (const [k, list] of grid) {
+      const [gx, gy] = k.split(",").map(Number);
+      for (let ox = -1; ox <= 1; ox++) for (let oy = -1; oy <= 1; oy++) {
+        const other = grid.get(`${gx + ox},${gy + oy}`);
+        if (!other) continue;
+        for (const i of list) for (const j of other) {
+          if (j <= i) continue;
+          const a = cards[i], b = cards[j], free = (1 - a.h) * (1 - b.h);
+          if (free <= 0.02) continue;
+          const r = ((a.size + b.size) / 2) * 1.08 + 3;
+          let dx = b.fx - a.fx, dy = b.fy - a.fy;
+          if (Math.abs(dx) >= r || Math.abs(dy) >= r) continue;
+          let dist = Math.hypot(dx, dy);
+          if (dist < 0.5) { dx = Math.cos(2.399 * j); dy = Math.sin(2.399 * j); dist = 1; }
+          const ux = dx / dist, uy = dy / dist, need = (Math.min(r / (Math.abs(ux) || 1e-6), r / (Math.abs(uy) || 1e-6)) - dist) * free;
+          if (need <= 0) continue;
+          const wa = 0.5 + 0.3 * Math.sign(Math.hypot(b.vx, b.vy) - Math.hypot(a.vx, a.vy)), ma = need * wa, mb = need * (1 - wa);
+          a.fx -= ux * ma; a.fy -= uy * ma; b.fx += ux * mb; b.fy += uy * mb;
+          if (dt > 0) for (const [c, m, sx, sy] of [[a, ma, -ux, -uy], [b, mb, ux, uy]]) { // it slides on a little, outward
+            const qx = c.fx - cx, qy = c.fy - cy, ql = Math.hypot(qx, qy) || 1, o = (sx * qx + sy * qy) / ql;
+            if (o > 0) { const add = (m * o * 0.55) / dt; c.vx += (qx / ql) * add; c.vy += (qy / ql) * add; }
           }
         }
       }
@@ -119,17 +126,20 @@ export function createOpening(canvas, targets, opts = {}) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, W, H);
     if (landedAt == null) { ctx.fillStyle = opts.bg || "#000"; ctx.fillRect(0, 0, W, H); } // once the map has taken over, it shows through
-    // through the camera: everything scaled by Z about the centre (Z falls from ZOOM_IN to 1)
-    const Z = zoomAt(t), sx = (x) => cx + (x - cx) * Z, sy = (y) => cy + (y - cy) * Z;
-    const speed = (c) => Math.hypot(c.vx, c.vy);
-    for (const c of [...cards].sort((a, b) => speed(a) - speed(b))) { // fast ones on top
-      const a = clamp01((t - c.born) / 0.04) * (c.o.alpha + (1 - c.o.alpha) * Math.max(1 - c.h, (Z - 1) / (ZOOM_IN - 1))), v = speed(c) * Z;
-      if (c.size * Z * 2 < -100 || Math.abs(sx(c.x) - cx) > W + 200 || Math.abs(sy(c.y) - cy) > H + 200) continue; // far off screen
+    const Z = zoomAt(t);
+    for (const c of cards) { // on-screen speed, for the streaks
+      c.v = c.px == null || dt <= 0 ? Math.hypot(c.vx, c.vy) : Math.hypot(c.x - c.px, c.y - c.py) / dt;
+      c.dx = c.px == null || dt <= 0 ? c.vx : c.x - c.px; c.dy = c.px == null || dt <= 0 ? c.vy : c.y - c.py;
+      c.px = c.x; c.py = c.y;
+    }
+    for (const c of [...cards].sort((a, b) => a.v - b.v)) { // fast ones on top
+      if (Math.abs(c.x - cx) > W + 200 || Math.abs(c.y - cy) > H + 200) continue; // far off screen
+      const a = clamp01((t - c.born) / 0.04) * (c.o.alpha + (1 - c.o.alpha) * (1 - c.h)), v = c.v;
       if (v > 80) { // motion blur: copies back along its path, as far as it moved in 1/25 s
-        const m = Math.min(5, Math.ceil(v / 300)), len = Math.min(v / 25, c.size * Z * 2.5);
-        for (let j = m; j >= 1; j--) drawCard(c, sx(c.x) - (c.vx / speed(c)) * len * (j / m), sy(c.y) - (c.vy / speed(c)) * len * (j / m), c.size * Z, (a * 0.45) / (m + 1), dpr);
+        const m = Math.min(5, Math.ceil(v / 300)), len = Math.min(v / 25, c.size * 2.5), d = Math.hypot(c.dx, c.dy) || 1;
+        for (let j = m; j >= 1; j--) drawCard(c, c.x - (c.dx / d) * len * (j / m), c.y - (c.dy / d) * len * (j / m), c.size, (a * 0.45) / (m + 1), dpr);
       }
-      drawCard(c, sx(c.x), sy(c.y), c.size * Z, a * (v > 700 ? 0.8 : 1), dpr);
+      drawCard(c, c.x, c.y, c.size, a, dpr);
     }
     // the symbol, on top until the map takes over: pops up, kicks as the shower leaves it
     if (landedAt == null) {
@@ -146,7 +156,7 @@ export function createOpening(canvas, targets, opts = {}) {
     const now = performance.now() / 1000, t = now - start, dt = Math.min(1 / 30, Math.max(0, now - last));
     last = now;
     draw(t, dt);
-    const home = t >= PULL_AT + PULL_S && out >= refs.length && cards.every((c) => c.h >= 1 && Math.hypot(c.x - c.o.x, c.y - c.o.y) < 0.6);
+    const home = t >= PULL_AT + PULL_S && out >= refs.length && cards.every((c) => c.h >= 1);
     if (landedAt == null && (home || t > LAST)) { landedAt = t; opts.onLand?.(); }
     if (landedAt != null) {
       canvas.style.opacity = String(1 - clamp01((t - landedAt) / FADE_S));
