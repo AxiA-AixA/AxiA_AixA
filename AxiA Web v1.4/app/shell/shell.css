@@ -185,7 +185,7 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
 @media (prefers-reduced-motion: reduce) { .analysis-fill { transition: none; } }
 
 /* The map's step-by-step tour (Coach.js), bottom left */
-.coach { position: fixed; left: 20px; bottom: 20px; z-index: 30; display: flex; gap: 14px; align-items: flex-start; width: min(380px, calc(100vw - 40px));
+.coach { position: fixed; left: 20px; bottom: 96px; /* above the search dock */ z-index: 30; display: flex; gap: 14px; align-items: flex-start; width: min(380px, calc(100vw - 40px));
   padding: 16px 16px 14px; border-radius: 18px; animation: coach-in .45s cubic-bezier(.2,.75,.2,1); }
 .coach-mouse { flex: none; opacity: .9; }
 .coach-arrow { animation: coach-nudge 1.2s ease-in-out infinite; }
