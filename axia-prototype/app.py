@@ -13,21 +13,121 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+
+def _deps():
+    """Pillow (the small copies grids and the map show — without it every page loads the full-size
+    originals and gets heavy), certifi, and keyring (API keys live in the computer's keychain: macOS
+    Keychain / Windows Credential Manager). A Homebrew Python refuses `pip install --user` (PEP 668),
+    so anything missing goes in a private venv next to the data, made once; its packages are added to
+    this Python's path (same version, so they import cleanly)."""
+    import subprocess, sys, importlib
+    need = ("PIL", "certifi", "keyring")
+    env = Path(__file__).resolve().parent / "axia_data" / "pyenv"
+    py = env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    def have():
+        importlib.invalidate_caches()
+        try:
+            for m in need: importlib.import_module(m)
+            return True
+        except Exception:
+            return False
+    def use():
+        try:
+            out = subprocess.run([str(py), "-c", "import sysconfig as s;print(s.get_paths()['purelib']);print(s.get_paths()['platlib'])"],
+                                 capture_output=True, text=True, timeout=30).stdout.splitlines()
+            for d in out:
+                if d and d not in sys.path: sys.path.append(d)
+            return have()
+        except Exception:
+            return False
+    if have() or (py.exists() and use()):
+        return
+    def install():
+        try:
+            if not py.exists():
+                subprocess.run([sys.executable, "-m", "venv", str(env)], check=True, capture_output=True, timeout=180)
+            subprocess.run([str(py), "-m", "pip", "install", "--quiet", "pillow", "certifi", "keyring"], check=True, capture_output=True, timeout=900)
+            print("Pillow/certifi/keyring ready:", use(), flush=True)
+            migrate_keys()
+        except Exception as e:
+            print("Couldn't install Pillow/certifi/keyring:", e, flush=True)
+    threading.Thread(target=install, daemon=True).start()
+
+_deps()
+
 import axia_tagger as T
 
 
 def _https_context():
     """Windows' certificate store is often out of date (\"certificate has expired\", \"unable to get local
     issuer\"), which made every pasted link fail. Trust certifi's up-to-date list instead, when it is installed."""
-    import ssl
+    import ssl, os, sys
+    ctx = None
     try:
         import certifi
-        return ssl.create_default_context(cafile=certifi.where())
+        ctx = ssl.create_default_context(cafile=certifi.where())
     except Exception:
-        return ssl.create_default_context()
+        # No certifi: Python from python.org on a Mac has no certificates of its own ("unable to get
+        # local issuer certificate"), so use the Mac's own list.
+        ctx = ssl.create_default_context(cafile="/etc/ssl/cert.pem") if os.path.exists("/etc/ssl/cert.pem") else ssl.create_default_context()
+    # On a Mac, also trust what the Mac's keychains trust: security software or a network that inspects
+    # HTTPS adds its own root there, and only there. Exported fresh on every start.
+    extra = os.path.join(os.path.dirname(os.path.abspath(__file__)), "axia_data", "mac-certs.pem")
+    if sys.platform == "darwin":
+        try:
+            import subprocess
+            pem = subprocess.run(["security", "find-certificate", "-a", "-p", "/System/Library/Keychains/SystemRootCertificates.keychain",
+                                  "/Library/Keychains/System.keychain", os.path.expanduser("~/Library/Keychains/login.keychain-db")],
+                                 capture_output=True, text=True, timeout=20).stdout
+            if "BEGIN CERTIFICATE" in pem:
+                os.makedirs(os.path.dirname(extra), exist_ok=True)
+                open(extra, "w").write(pem)
+        except Exception:
+            pass
+    if os.path.exists(extra):
+        try:
+            ctx.load_verify_locations(cafile=extra)
+        except Exception:
+            pass
+    return ctx
 
 
 urllib.request.install_opener(urllib.request.build_opener(urllib.request.HTTPSHandler(context=_https_context())))
+
+
+def _https_check():
+    """Writes axia_data/https-check.txt: can this computer reach the AI over HTTPS, and who signed what it saw (no keys)."""
+    import ssl, socket, sys, platform, os
+    out, host = [], "generativelanguage.googleapis.com"
+    out.append(f"python {sys.version.split()[0]} {sys.executable} | macOS {platform.mac_ver()[0]} | {ssl.OPENSSL_VERSION}")
+    try:
+        import certifi; out.append(f"certifi {certifi.__version__}")
+    except Exception as e:
+        out.append(f"certifi missing: {e}")
+    for name, make in [("app", _https_context), ("default", ssl.create_default_context)]:
+        try:
+            with socket.create_connection((host, 443), timeout=10) as s, make().wrap_socket(s, server_hostname=host):
+                out.append(f"{name}: OK")
+        except Exception as e:
+            out.append(f"{name}: FAIL {str(e)[:160]}")
+    try:
+        ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+        with socket.create_connection((host, 443), timeout=10) as s, ctx.wrap_socket(s, server_hostname=host) as t:
+            import subprocess
+            pem = ssl.DER_cert_to_PEM_cert(t.getpeercert(True))
+            out.append(subprocess.run(["openssl", "x509", "-noout", "-issuer", "-subject"], input=pem, capture_output=True, text=True, timeout=10).stdout.strip())
+    except Exception as e:
+        out.append(f"peek: {e}")
+    try:
+        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "axia_data", "https-check.txt")
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w").write("\n".join(out) + "\n")
+    except Exception:
+        pass
+
+
+import threading as _t
+_t.Thread(target=_https_check, daemon=True).start()
 
 HERE = Path(__file__).resolve().parent
 DATA = HERE / "axia_data"
@@ -76,11 +176,102 @@ def jsave(p, obj):
     tmp.replace(p)
 
 
+# ---------- API keys: the computer's keychain, never a file ----------
+# macOS Keychain / Windows Credential Manager through `keyring`, under the service "AxiA". Each
+# computer keeps its own; settings.json keeps no keys. Until keyring is installed (first run) or where
+# the system has no keychain, keys stay in settings.json as before, and move over once it can.
+KEYRING = "AxiA"
+_KEYS = {}  # cache, so tagging doesn't ask the keychain for every image
+_KEYS_LOCK = threading.Lock()
+
+
+def _keychain():
+    try:
+        import keyring
+        from keyring.backends import fail
+        kr = keyring.get_keyring()
+        if isinstance(kr, fail.Keyring) or type(kr).__name__ in ("NullKeyring", "PlaintextKeyring"):
+            return None
+        if type(kr).__name__ == "ChainerBackend" and not getattr(kr, "backends", None):
+            return None  # no real keychain on this system
+        return keyring
+    except Exception:
+        return None
+
+
+def get_key(prov):
+    with _KEYS_LOCK:
+        if prov in _KEYS:
+            return _KEYS[prov]
+    v = ""
+    kc = _keychain()
+    if kc:
+        try:
+            v = kc.get_password(KEYRING, prov) or ""
+        except Exception:
+            v = ""
+    if not v:
+        v = (jload(SETTINGS, {}).get("keys") or {}).get(prov, "")
+    with _KEYS_LOCK:
+        _KEYS[prov] = v
+    return v
+
+
+def set_key(prov, v):
+    """v "" removes the key. Returns where it went: "keychain" or "file"."""
+    v = (v or "").strip()
+    st = jload(SETTINGS, {})
+    keys = st.get("keys") or {}
+    where = "file"
+    kc = _keychain()
+    if kc:
+        try:
+            if v:
+                kc.set_password(KEYRING, prov, v)
+            else:
+                try:
+                    kc.delete_password(KEYRING, prov)
+                except Exception:
+                    pass
+            keys.pop(prov, None)
+            where = "keychain"
+        except Exception as e:
+            print(f"Keychain refused the {prov} key ({e}); keeping it in settings.json", flush=True)
+    if where == "file":
+        if v:
+            keys[prov] = v
+        else:
+            keys.pop(prov, None)
+    if keys:
+        st["keys"] = keys
+    else:
+        st.pop("keys", None)
+    jsave(SETTINGS, st)
+    with _KEYS_LOCK:
+        _KEYS.pop(prov, None)
+    return where
+
+
+def migrate_keys():
+    """Moves any key still written in settings.json into the keychain, and takes it out of the file."""
+    keys = (jload(SETTINGS, {}).get("keys") or {})
+    if not keys or not _keychain():
+        return
+    moved = [p for p, v in list(keys.items()) if v and set_key(p, v) == "keychain"]
+    if moved:
+        print("API keys moved to the keychain:", ", ".join(moved), flush=True)
+
+
+def key_store():
+    return "keychain" if _keychain() else "file"
+
+
 def settings():
     s = jload(SETTINGS, {})
     out = json.loads(json.dumps(DEFAULT_SETTINGS))
     out.update({k: v for k, v in s.items() if k in out})
-    out["keys"] = {**DEFAULT_SETTINGS["keys"], **s.get("keys", {})}
+    provs = set(DEFAULT_SETTINGS["keys"]) | set((s.get("keys") or {}))
+    out["keys"] = {p: get_key(p) for p in provs}
     return out
 
 
@@ -99,7 +290,23 @@ def library():
 
 
 def save_library(lib):
+    _backup(LIB)
     jsave(LIB, lib)
+
+
+def _backup(p, keep=14):
+    """Once a day, before the first change, keep a copy of the file as it was (axia_data/backups/,
+    the last `keep` days), so a mistake can be undone by hand. Never stops a save."""
+    try:
+        p = Path(p); d = p.parent / "backups"; to = d / f"{p.stem}-{time.strftime('%Y-%m-%d')}{p.suffix}"
+        if to.exists() or not p.exists():
+            return
+        d.mkdir(parents=True, exist_ok=True)
+        to.write_bytes(p.read_bytes())
+        for old in sorted(d.glob(f"{p.stem}-????-??-??{p.suffix}"))[:-keep]:
+            old.unlink(missing_ok=True)
+    except Exception:
+        pass
 
 
 # ---------- adding ----------
@@ -243,6 +450,41 @@ def backfill_colors():
             done.clear()
 
 
+def backfill_sizes():
+    """Every image's width and height (so pages can hold its place in its own proportions before it
+    loads), and its two small copies made ahead (400 px for grids and the map, 1200 px for the detail
+    view), so no page waits for one to be made. Looks for new images every minute."""
+    while True:
+        try:
+            todo = [(sid, it["file"]) for sid, it in library()["items"].items() if not it.get("w")]
+            done = {}
+            for n, (sid, f) in enumerate(todo, 1):
+                size = None
+                try:
+                    from PIL import Image
+                    with Image.open(IMG / f) as im:
+                        size = im.size
+                        if im.getexif().get(274) in (5, 6, 7, 8): size = size[::-1]  # stored sideways, shown upright
+                except Exception:
+                    try: size = image_size(IMG / f)
+                    except Exception: size = None
+                if size:
+                    done[sid] = size
+                if len(done) >= 50 or (n == len(todo) and done):
+                    with LOCK:
+                        lib = library()
+                        for sid2, (w, h) in done.items():
+                            it = lib["items"].get(sid2)
+                            if it: it["w"], it["h"] = int(w), int(h)
+                        save_library(lib)
+                    done.clear()
+            for it in list(library()["items"].values()):
+                thumb_of(it["file"], 400); thumb_of(it["file"], 1200)
+        except Exception as e:
+            print("backfill_sizes:", e, flush=True)
+        time.sleep(60)
+
+
 def image_size(path):
     """(width, height) from a JPEG/PNG/WebP header, or None. No Pillow needed."""
     import struct
@@ -299,6 +541,7 @@ def replace_image(item_id, image_url):
             return
         old = it["file"]
         it.update(file=name, full=True)
+        it.pop("w", None); it.pop("h", None)  # measured again (backfill_sizes)
         with_colors(it)
         save_library(lib)
     if old != name:
@@ -666,7 +909,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(f.read_bytes(), ctype=mimetypes.guess_type(str(f))[0] or "image/jpeg", cache=IMMUTABLE)
             return self.send({"error": "not found"}, 404)
         if p.startswith("/thumb/"):
-            f = thumb_of(urllib.parse.unquote(p[7:]))
+            f = thumb_of(urllib.parse.unquote(p[7:]), 1200 if int(q.get("w", "0") or 0) > 400 else 400)
             if f:
                 return self.send(f.read_bytes(), ctype=mimetypes.guess_type(str(f))[0] or "image/jpeg", cache=IMMUTABLE)
             return self.send({"error": "not found"}, 404)
@@ -681,6 +924,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/settings":
             st = settings()
             st["keys"] = {k: bool(v) for k, v in st["keys"].items()}
+            st["key_store"] = key_store()
             return self.send(st)
         return self.send({"error": "not found"}, 404)
 
@@ -733,15 +977,10 @@ class H(BaseHTTPRequestHandler):
                 for k in ("chain", "mode", "size", "auto_tag"):
                     if k in data:
                         st[k] = data[k]
-                if "keys" in data:
-                    keys = st.get("keys", {})
-                    for prov, v in data["keys"].items():
-                        if v == "":
-                            keys.pop(prov, None)
-                        elif v:
-                            keys[prov] = v.strip()
-                    st["keys"] = keys
                 jsave(SETTINGS, st)
+                for prov, v in (data.get("keys") or {}).items():  # "" removes; null/absent leaves it
+                    if v == "" or v:
+                        set_key(prov, v)
                 requeued = requeue(statuses=("failed",)) if any(data.get("keys", {}).values()) else 0
                 return self.send({"ok": True, "requeued": requeued})
             if p == "/api/replace":  # 확장 프로그램: 게시물 원본 이미지로 교체
@@ -785,7 +1024,9 @@ def main():
     for _ in range(2):
         threading.Thread(target=tag_worker, daemon=True).start()
     requeue(statuses=("queued",))
+    migrate_keys()
     threading.Thread(target=backfill_colors, daemon=True).start()
+    threading.Thread(target=backfill_sizes, daemon=True).start()
     threading.Thread(target=words_worker, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), H)
     url = f"http://localhost:{a.port}"
