@@ -140,7 +140,7 @@ export default function Library() {
 
       {/* Analysis: what's still with the AI, what it couldn't read */}
       {(waiting > 0 || failed.length > 0) && (
-        <div className="analysis-bar">
+        <div className="lib-status">
           {waiting > 0 && <span><i className="dot wait" />{waiting} waiting for the AI</span>}
           {failed.length > 0 && <span><i className="dot fail" />{failed.length} couldn’t be analysed</span>}
           {limitHit && <span className="muted">The AI’s free daily limit was reached; it resets at 08:00 UTC (17:00 in Korea).</span>}

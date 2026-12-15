@@ -31,7 +31,7 @@ export function sprite(img, SIZE = SPRITE) {
   const side = Math.min(w, h), finish = (src) => {
     const c = document.createElement("canvas"); c.width = c.height = SIZE;
     const x = c.getContext("2d");
-    x.beginPath(); x.roundRect(0, 0, SIZE, SIZE, SIZE * 0.15); x.clip();
+    x.beginPath(); x.roundRect(0, 0, SIZE, SIZE, SIZE * 0.08); x.clip(); // the map card's corner (2 px on 24 px)
     if (src.close) x.drawImage(src, 0, 0); else x.drawImage(src, (w - side) / 2, (h - side) / 2, side, side, 0, 0, SIZE, SIZE);
     src.close?.();
     cache.set(img, c);

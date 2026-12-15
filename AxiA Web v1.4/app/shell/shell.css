@@ -22,11 +22,8 @@
 .head-tools { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; margin-left: 8px; }
 .head-spacer { flex: 1; }
 .head-menu { position: relative; }
-.head-menu summary { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 10px; }
-.head-menu summary:hover { background: var(--hi); }
-.head-menu[open] summary { color: var(--black); }
-.head-menu summary, .lens-pick summary { list-style: none; cursor: pointer; }
-.head-menu summary::-webkit-details-marker, .lens-pick summary::-webkit-details-marker { display: none; }
+.lens-pick summary { list-style: none; cursor: pointer; }
+.lens-pick summary::-webkit-details-marker { display: none; }
 
 /* Pop-up lists (⋯ menu, Viewing, Display): solid, since a blur inside a blurred box doesn't blur */
 .pop {
@@ -112,18 +109,6 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
 .stage .inspector { width: max(280px, min(var(--insp-w), calc((100% - 640px) / 2 - 2 * var(--gap)))); }
 .map-grid { left: 0; right: 0; padding: var(--head-h) 20px 140px; }
 
-/* Map / Grid switch: the knob slides under the chosen side */
-.view-switch { position: relative; display: grid; grid-template-columns: 1fr 1fr; width: 176px; height: 36px; padding: 3px; border-radius: 999px; }
-.view-switch::before { content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc(50% - 3px); border-radius: 999px; background: var(--hi-strong); box-shadow: var(--glass-edge); transition: transform 0.2s ease; }
-.view-switch:has(button:last-child[aria-pressed="true"])::before { transform: translateX(100%); }
-.view-switch button { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; height: 30px; border: 0; background: none; color: var(--muted); font-size: 13px; cursor: pointer; }
-.view-switch button[aria-pressed="true"] { color: var(--black); font-weight: 500; }
-/* Three choices (the map: Map · 3D · Grid) */
-.view-switch.three { grid-template-columns: repeat(3, 1fr); width: 246px; }
-.view-switch.three::before { width: calc((100% - 6px) / 3); }
-.view-switch.three:has(button:nth-child(2)[aria-pressed="true"])::before { transform: translateX(100%); }
-.view-switch.three:has(button:nth-child(3)[aria-pressed="true"])::before { transform: translateX(200%); }
-
 /* Sheet (feedback, new project): centred card over a dim page */
 .sheet-backdrop { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, 0.6); }
 .sheet {
@@ -165,8 +150,6 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
   main.page { padding: 52px 16px 64px; }
   .inspector.idle { display: none; }
   .inspector { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 70vh; border-radius: 14px 14px 0 0; }
-  .view-switch { margin-left: 0; }
-  .view-switch.three { width: 210px; }
   .map-grid { padding: 210px var(--gap) var(--gap); }
   .feedback-form .fields.two { grid-template-columns: 1fr; }
 }
@@ -209,20 +192,12 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
 :root { --ease-out: cubic-bezier(0.22, 1, 0.36, 1); --spring: cubic-bezier(0.34, 1.4, 0.44, 1); --move: cubic-bezier(0.6, 0, 0.1, 1); }
 
 /* Press: anything you click gives a little, then springs back */
-.btn, .chip, .tool, .view-switch button, .segmented button, .pop-item, .head-menu summary, .coach button {
+.btn, .chip, .tool, .mode-pick button, .segmented button, .pop-item, .coach button {
   transition: color 0.15s, background-color 0.15s, opacity 0.15s, transform 0.5s var(--spring);
 }
-.btn:active, .chip:active, .tool:active, .view-switch button:active, .segmented button:active, .pop-item:active, .head-menu summary:active, .coach button:active {
+.btn:active, .chip:active, .tool:active, .mode-pick button:active, .segmented button:active, .pop-item:active, .coach button:active {
   transform: scale(0.94); transition-duration: 0.12s;
 }
-/* The view knob slides over with a spring, and squashes a little on the way */
-.view-switch::before { transition: transform 0.55s var(--spring); }
-.view-switch:active::before { scale: 0.96 0.9; transition: transform 0.55s var(--spring), scale 0.12s; }
-.view-switch button svg { transition: transform 0.6s var(--spring); }
-.view-switch button[aria-pressed="true"] svg { transform: rotate(-12deg) scale(1.08); }
-/* Display settings: the gear turns as its panel opens */
-.tool.icon svg { transition: transform 0.7s var(--spring); }
-.tune-pick .tool[aria-pressed="true"] svg { transform: rotate(60deg); }
 
 /* Pop-ups come in soft (fade up out of a blur), and their rows follow one after another */
 .pop, .suggest { animation: pop-in 0.42s var(--ease-out) both; transform-origin: top right; }
@@ -246,5 +221,5 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
 
 @media (prefers-reduced-motion: reduce) {
   .pop, .suggest, .pop > *, .suggest > *, .tag-chips > .chip { animation: none; }
-  .btn, .chip, .tool, .view-switch button, .view-switch::before, .tool.icon svg, .view-switch button svg { transition: none; }
+  .btn, .chip, .tool, .mode-pick button, .mode-pick span { transition: none; }
 }

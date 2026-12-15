@@ -24,7 +24,7 @@ import Opening from "./Opening";
 import Coach, { tourSeen } from "./Coach";
 import RefGrid from "./shared/RefGrid";
 import { changeTags } from "./shared/tags";
-import { ChevronIcon, GridIcon, MapIcon, SettingsIcon } from "./shell/icons";
+import { ChevronIcon, GridIcon, MapIcon, SettingsIcon, SpaceIcon } from "./shell/icons";
 import RefDetail from "./shared/RefDetail";
 import HeadTools from "./shell/HeadTools";
 
@@ -32,7 +32,7 @@ import HeadTools from "./shell/HeadTools";
 const TUNING = [
   { key: "dot", label: "Image size", min: 6, max: 40, step: 1, value: 24 },
   { key: "hover", label: "Hover size (px)", min: 20, max: 200, step: 2, value: 72 },
-  { key: "corner", label: "Corner radius (px)", min: 0, max: 30, step: 1, value: 8 },
+  { key: "corner", label: "Corner radius (px)", min: 0, max: 30, step: 1, value: 2 }, // 2: the same corner as the rest of the UI (--r)
 ];
 // 3D height: what lifts a reference off the disc (graph/space.js draws the levels)
 const HEIGHTS = [{ key: "match", label: "Tags in common" }, { key: "newest", label: "Newest" }];
@@ -46,11 +46,20 @@ const ENOUGH = 10;     // references a lens should show; fewer: ask for one tag 
 const POLL_MS = 5000;    // library refresh, so new analysis results move in live
 const ALWAYS_FULL = true; // while the opening is being reviewed: the full film (with the slogan) every time. Set false to show it on the first visit only.
 const SEEN_OPENING = "axia-opening-seen"; // set once the full opening (with the slogan) has played here
-const STORE = "axia-tuning-3d-1"; // new name: the old big-library settings don't carry over
+const STORE = "axia-tuning-3d-2"; // new name: the old settings (rounder corners) don't carry over
 const FILTERS = "axia-map-view"; // searched terms + map/grid, kept for this browser tab
-// The opening film plays each time the page is loaded (a refresh included), but not when you come
-// back to the map from another page of the app: this resets only with a page load.
+// The opening film plays once per browser tab (not again when you come back to the map from another
+// page). While its motion is being reviewed it also plays on every refresh (EVERY_LOAD).
+const EVERY_LOAD = true; // set false when the motion is settled: then a refresh doesn't play it again
+const OPENING_TAB = "axia-opening-tab";
 let openingPlayed = false;
+const OPENING_EXTRA = 300; // library pictures that pour out with the map's own (the newest first), then gather back into the symbol
+// The view: what each mode is called and drawn as
+const MODES = [
+  { key: "map", label: "3D", Icon: SpaceIcon, title: "The map in space: drag to turn, scroll to zoom" },
+  { key: "flat", label: "2D", Icon: MapIcon, title: "The same map, flat: drag to move, scroll to zoom" },
+  { key: "grid", label: "Grid", Icon: GridIcon, title: "The references as a grid" },
+];
 
 // The map state lives outside React (it changes every frame) and is kept while visiting other
 // pages, so coming back shows the same layout. Reset on reload.
@@ -62,12 +71,6 @@ const freshState = () => ({
 const readJSON = (store, key) => { try { return JSON.parse(store.getItem(key) ?? "null"); } catch { return null; } };
 
 // lens: a project id (/map?lens=…) to see the map through that project; none: the AxiA symbol.
-// A small cube for the 3D view (same stroke as the other view icons).
-const CubeIcon = () => (
-  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round">
-    <path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z" /><path d="M2.5 5 8 8.2 13.5 5M8 8.2v6" />
-  </svg>
-);
 
 export default function Graph({ lens }) {
   const router = useRouter();
@@ -78,6 +81,7 @@ export default function Graph({ lens }) {
   const [zoom, setZoom] = useState(1);
   const [tune, setTune] = useState(DEFAULTS);
   const [panelOpen, setPanelOpen] = useState(false); // the Display settings, opened with ⚙
+  const [modeOpen, setModeOpen] = useState(false);   // the view picker, spread out to choose
   // What is shown: sel = searched terms; mode = "map" (3D), "flat" (2D) or "grid".
   const [view, setView] = useState({ sel: [], mode: "flat" }); // opens in 2D
   const [shownEntries, setShownEntries] = useState([]); // for the grid view
@@ -87,7 +91,7 @@ export default function Graph({ lens }) {
   const [suggestOpen, setSuggestOpen] = useState(false);
   const [active, setActive] = useState(0);
   const [detail, setDetail] = useState(null);    // clicked image, shown in the side panel
-  const [lensInfo, setLensInfo] = useState({ name: "Default", tags: [], need: 0 });
+  const [lensInfo, setLensInfo] = useState({ name: "AxiA", tags: [], need: 0 });
   const [lensOpen, setLensOpen] = useState(false); // the "Viewing" list
   const [recent, setRecent] = useState([]);        // recent projects, for that list
   const dockRef = useRef(null);
@@ -162,7 +166,7 @@ export default function Graph({ lens }) {
     s.userCam = false;
     s.dirty = true;
     s.heat = Math.max(s.heat, heat);
-    setLensInfo({ name: proj ? proj.name : "Default", tags, need });
+    setLensInfo({ name: proj ? proj.name : "AxiA", tags, need });
     // Grid: the same references, the ones with most of the tags first.
     const pool = shown.map((n) => n.entry);
     // Suggestions are tags only (no sites or types): from the whole library until something is searched,
@@ -234,8 +238,9 @@ export default function Graph({ lens }) {
     setTune({ ...DEFAULTS, ...readJSON(localStorage, STORE) });
     const saved = readJSON(sessionStorage, FILTERS);
     if (saved && Array.isArray(saved.sel)) { viewRef.current = { ...viewRef.current, sel: saved.sel, mode: ["grid", "flat", "map"].includes(saved.mode) ? saved.mode : "flat" }; setView(viewRef.current); }
-    // The opening film: on every page load, not for people who ask for less motion.
-    if (!openingPlayed && !matchMedia("(prefers-reduced-motion: reduce)").matches) startOpening();
+    // The opening film: once per tab (EVERY_LOAD: every page load), not for people who ask for less motion.
+    let seenInTab = false; try { seenInTab = !EVERY_LOAD && !!sessionStorage.getItem(OPENING_TAB); } catch {}
+    if (!openingPlayed && !seenInTab && !matchMedia("(prefers-reduced-motion: reduce)").matches) startOpening();
     else showHint();
 
     if (s.byId.size) { // back from another page: the kept layout as it was
@@ -246,7 +251,7 @@ export default function Graph({ lens }) {
       setZoom(s.cam.k); setCount(s.byId.size);
     }
     const load = () => fetchLibrary(s.etag)
-      .then((d) => { if (d) { s.etag = d.etag; setOnline(d.online); merge(d.items); } })
+      .then((d) => { if (d) { s.loaded = true; s.etag = d.etag; setOnline(d.online); merge(d.items); } })
       .catch(() => setOnline(false));
     loadRef.current = () => { s.etag = null; load(); };
     load();
@@ -303,13 +308,29 @@ export default function Graph({ lens }) {
   }
   const openingLand = () => { g.current.holdIntro = false; spaceRef.current?.handover(); };
   // where the map will draw everything, in window px: the opening lands its cards there
+  // (null until the library has loaded, so the opening waits for it rather than playing empty)
+  // With them, the newest pictures in the library that aren't on the map ("extra"): they pour out too
+  // and gather back into the symbol, so the opening shows the whole archive, not only this view.
   const openingTargets = () => {
-    const T = spaceRef.current?.targets(), cv = canvasRef.current;
-    if (!T || !cv) return null;
+    const s = g.current, T = spaceRef.current?.targets(), cv = canvasRef.current;
+    if (!s.loaded || !T || !cv) return null;
     const r = cv.getBoundingClientRect();
-    return T.map((o) => ({ ...o, x: o.x + r.left, y: o.y + r.top }));
+    const out = T.map((o) => ({ ...o, x: o.x + r.left, y: o.y + r.top }));
+    if (!s.extra) {
+      const on = new Set(s.nodes);
+      s.extra = [...s.byId.values()].filter((n) => !on.has(n) && n.entry?.thumb)
+        .sort((a, b) => (b.entry.added ?? "").localeCompare(a.entry.added ?? "")).slice(0, OPENING_EXTRA);
+      s.extra.forEach(thumb);
+    }
+    const ref = out.find((o) => o.kind === "ref");
+    const size = ref?.size ?? tuneRef.current.dot, corner = Math.min(tuneRef.current.corner, size * 0.15);
+    for (const n of s.extra) out.push({ n, kind: "extra", x: 0, y: 0, size, corner, alpha: 0 });
+    return out;
   };
-  const openingEnd = () => { openingPlayed = true; g.current.holdIntro = false; setOpening(false); showHint(); };
+  const openingEnd = () => {
+    openingPlayed = true; g.current.holdIntro = false; setOpening(false); showHint();
+    try { sessionStorage.setItem(OPENING_TAB, "1"); } catch {}
+  };
 
   // Someone new gets the tour once the map is up (once per browser; Display settings brings it back).
   function showHint() { if (!tourSeen()) setTour(true); }
@@ -337,6 +358,15 @@ export default function Graph({ lens }) {
   const closeRef = useRef(closeDetail); closeRef.current = closeDetail;
 
   useEffect(() => { spaceRef.current?.setFlat(view.mode === "flat"); }, [view.mode]);
+  // The view picker folds back on a click anywhere else, or Esc
+  const modeRef = useRef(null);
+  useEffect(() => {
+    if (!modeOpen) return;
+    const away = (e) => { if (!modeRef.current?.contains(e.target)) setModeOpen(false); };
+    const esc = (e) => { if (e.key === "Escape") setModeOpen(false); };
+    addEventListener("pointerdown", away); addEventListener("keydown", esc);
+    return () => { removeEventListener("pointerdown", away); removeEventListener("keydown", esc); };
+  }, [modeOpen]);
 
   // ---------- canvas loop: the map is drawn as a space, 3D or 2D (graph/space.js) ----------
   useEffect(() => {
@@ -372,6 +402,7 @@ export default function Graph({ lens }) {
 
   // ---------- panels ----------
   const suggestions = suggest(terms, query);
+  const openSuggest = () => { setSuggestOpen(true); setLensOpen(false); }; // the two lists open into the same place: one at a time
   const showSuggest = suggestOpen && suggestions.length > 0;
   const q = query.trim().toLowerCase();
   function onSearchKey(e) {
@@ -427,14 +458,22 @@ export default function Graph({ lens }) {
       {/* In the header row: map or grid, display settings */}
       <HeadTools>
         <span className="head-spacer" />
-        <div className="view-switch three glass" role="group" aria-label="View">
-          <button type="button" aria-pressed={view.mode === "map"} onClick={() => changeView({ mode: "map" })} title="The map in space: drag to turn, scroll to zoom"><CubeIcon />3D</button>
-          <button type="button" aria-pressed={view.mode === "flat"} onClick={() => changeView({ mode: "flat" })} title="The same map, flat: drag to move, scroll to zoom"><MapIcon />2D</button>
-          <button type="button" aria-pressed={view.mode === "grid"} onClick={() => changeView({ mode: "grid" })}><GridIcon />Grid</button>
+        {/* The view: only the chosen one's pictogram; click it and the three spread out to choose from */}
+        <div className={`mode-pick${modeOpen ? " open" : ""}`} role="group" aria-label="View" ref={modeRef}>
+          {MODES.map(({ key, label, Icon, title }) => {
+            const on = view.mode === key;
+            return (
+              <button key={key} type="button" aria-pressed={on} aria-expanded={on ? modeOpen : undefined}
+                tabIndex={modeOpen || on ? 0 : -1} title={modeOpen ? title : `View: ${label}`}
+                onClick={() => { if (!modeOpen) { setModeOpen(true); setPanelOpen(false); return; } if (!on) changeView({ mode: key }); setModeOpen(false); }}>
+                <Icon /><span>{label}</span>
+              </button>
+            );
+          })}
         </div>
         <div className="tune-pick">
-          <button type="button" className="tool glass icon" aria-label="Display settings" title="Display settings" aria-pressed={panelOpen}
-            onClick={() => setPanelOpen(!panelOpen)}><SettingsIcon /></button>
+          <button type="button" className="tool icon" aria-label="Display settings" title="Display settings" aria-pressed={panelOpen}
+            onClick={() => { setPanelOpen(!panelOpen); setModeOpen(false); }}><SettingsIcon /></button>
           {panelOpen && (
             <section className="tuning pop" aria-label="Display settings">
               <h2>Display</h2>
@@ -469,6 +508,7 @@ export default function Graph({ lens }) {
 
       {/* Bottom centre, over the map: what it's seen through and the tag filter; the chosen tags above */}
       <div className="map-dock" ref={dockRef}>
+        {(project || view.sel.length > 0) && <p className="dock-count">{countLine}</p>}
         {(project || view.sel.length > 0) && (
           <div className="tag-chips">
             {project && lensInfo.tags.map((t) => (
@@ -482,14 +522,13 @@ export default function Graph({ lens }) {
                 onClick={() => setSelected(view.sel.filter((x) => x !== t))}>{t}<span className="chip-x" aria-hidden="true">×</span></button>
             ))}
             {view.sel.length > 1 && <button type="button" className="btn" onClick={() => setSelected([])}>Clear all</button>}
-            <span className="muted">{countLine}</span>
           </div>
         )}
         <div className="dock-bar glass">
-          <details className="lens-pick" open={lensOpen} onToggle={(e) => setLensOpen(e.currentTarget.open)}>
-            <summary className="tool" title="What the map is seen through"><span className="muted">Viewing</span> {project?.name ?? "Default"}<ChevronIcon /></summary>
+          <details className="lens-pick" open={lensOpen} onToggle={(e) => { const o = e.currentTarget.open; setLensOpen(o); if (o) setSuggestOpen(false); }}>
+            <summary className="tool" title="What the map is seen through"><span className="muted">Viewing</span> {project?.name ?? "AxiA"}<ChevronIcon /></summary>
             <div className="pop">
-              <Link href="/map" className="pop-item" aria-current={!lens ? "true" : undefined} onClick={() => setLensOpen(false)}>Default <span className="muted">AxiA symbol</span></Link>
+              <Link href="/map" className="pop-item" aria-current={!lens ? "true" : undefined} onClick={() => setLensOpen(false)}>AxiA <span className="muted">Default</span></Link>{/* later: the project someone sets as their default carries "Default" */}
               {recent.length > 0 && <p className="pop-label">Recent projects</p>}
               {recent.map((p) => (
                 <div key={p.id} className="pop-row">
@@ -506,8 +545,8 @@ export default function Graph({ lens }) {
             <input id="page-search" value={query} placeholder={project ? "Add a tag" : view.sel.length ? "Add another tag" : "Search tags"}
               aria-label="Filter by tag" role="combobox" aria-autocomplete="list" aria-expanded={showSuggest}
               aria-controls="tag-suggest" aria-activedescendant={showSuggest ? `tag-suggest-${active}` : undefined}
-              onChange={(e) => { setQuery(e.target.value); setActive(0); setSuggestOpen(true); }}
-              onFocus={() => setSuggestOpen(true)} onClick={() => setSuggestOpen(true)}
+              onChange={(e) => { setQuery(e.target.value); setActive(0); openSuggest(); }}
+              onFocus={openSuggest} onClick={openSuggest}
               onBlur={() => setSuggestOpen(false)} onKeyDown={onSearchKey} />
             <span className="keys" aria-hidden="true"><kbd>⌘</kbd><kbd>K</kbd></span>
             {showSuggest && (

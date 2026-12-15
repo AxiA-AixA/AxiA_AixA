@@ -74,9 +74,9 @@
 .add-ways { gap: 8px; }
 .add-ways .btn.outline { height: 30px; margin: 0; }
 /* Analysis status: waiting for the AI, couldn't be analysed, re-analyse */
-.analysis-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 0 4px; font-size: 13px; }
-.analysis-bar .dot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; vertical-align: 1px; }
+.lib-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 0 4px; font-size: 13px; }
+.lib-status .dot { display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; vertical-align: 1px; }
 .dot.wait { background: #e0b85a; }
 .dot.fail { background: #e0705f; }
-.analysis-bar .btn.outline { height: 30px; }
+.lib-status .btn.outline { height: 30px; }
 .detail .btn.outline { align-self: flex-start; height: 34px; }

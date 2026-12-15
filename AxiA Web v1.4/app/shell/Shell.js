@@ -4,12 +4,13 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { AxiaSymbol } from "../Brand";
-import { AboutIcon, FeedbackIcon, LibraryIcon, MapIcon, MoreIcon, ProjectsIcon, SettingsIcon } from "./icons";
+import { AboutIcon, FeedbackIcon, LibraryIcon, LogInIcon, MapIcon, ProfileIcon, ProjectsIcon, SettingsIcon } from "./icons";
 import FeedbackSheet from "./FeedbackSheet";
 import AnalysisBar from "./AnalysisBar";
 
 // The app frame: one header row over the page. Always there: the AxiA symbol on its own, the three
-// places and a ⋯ menu (feedback, about, analyser settings). Between them, the page's own tools
+// places and the profile picture at the far right: hover it (or tab to it) for Log in, feedback, about
+// and analyser settings. Between them, the page's own tools
 // (see HeadTools). The page has the whole window; a clicked image opens over it (.inspector).
 // The client's brief (/brief/…) has no frame: it is their page, not the app.
 export default function Shell({ children }) {
@@ -51,17 +52,20 @@ function Header({ path }) {
         ))}
       </nav>
       <div id="head-tools" className="head-tools" />
-      <details className="head-menu">
-        <summary className="btn icon" aria-label="More" title="More"><MoreIcon /></summary>
-        <div className="pop">
-          <button type="button" className="pop-item" onClick={(e) => { e.currentTarget.closest("details").open = false; setFeedback(true); }}><FeedbackIcon />Feedback</button>
+      <div className="head-menu">
+        {/* Not signed in yet: a blank profile picture. Accounts aren't built yet, so Log in doesn't do anything. */}
+        <button type="button" className="avatar" aria-label="Profile and menu" aria-haspopup="menu"><ProfileIcon /></button>
+        <div className="pop" role="menu">
+          <button type="button" className="pop-item" title="Accounts are coming"><LogInIcon />Log in</button>
+          <hr className="pop-rule" />
+          <button type="button" className="pop-item" onClick={() => { document.activeElement?.blur(); setFeedback(true); }}><FeedbackIcon />Feedback</button>
           <Link href="/how" className="pop-item"><AboutIcon />About AxiA</Link>
           <a href="http://localhost:8770" target="_blank" rel="noopener noreferrer" className="pop-item" title="API keys and re-analysis"><SettingsIcon />Analyser settings ↗</a>
           {process.env.NEXT_PUBLIC_GA_ID && (
-            <button type="button" className="pop-item" onClick={(e) => { e.currentTarget.closest("details").open = false; dispatchEvent(new Event("axia-consent")); }}>Cookie settings</button>
+            <button type="button" className="pop-item" onClick={() => { document.activeElement?.blur(); dispatchEvent(new Event("axia-consent")); }}>Cookie settings</button>
           )}
         </div>
-      </details>
+      </div>
       {feedback && <FeedbackSheet onClose={() => setFeedback(false)} />}
     </header>
   );

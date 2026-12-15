@@ -75,8 +75,8 @@ img[data-zoom] { cursor: zoom-in; }
 .segmented button { border-radius: 0; }
 .segmented button + button { box-shadow: inset 1px 0 0 var(--line); }
 .segmented button[aria-pressed="true"] { background: var(--black); color: var(--white); }
-.view-switch, .view-switch::before, .head-tabs, .head-tabs a, .pill, .analysis-label { border-radius: var(--r); }
-input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea, select { border-radius: var(--r); }
+.head-tabs, .head-tabs a, .pill, .analysis-label { border-radius: var(--r); }
+:where(input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea, select) { border-radius: var(--r); } /* a default: any field's own corner wins */
 /* pictures: square-cornered, no zoom-on-hover */
 .lib-img, .ref-grid li, .picker-grid button, .thumbs img, .brief-thumbs img, .agreed-refs img, .cover, .project-card { border-radius: 2px; }
 .lib-img:hover img { transform: none; }
@@ -91,3 +91,160 @@ h2 { font-size: 17px; letter-spacing: -0.01em; }
 .detail img { height: auto; }
 img.img-broken { opacity: 0; }
 .lib-img:has(img.img-broken), .ref-grid li:has(img.img-broken), .picker-grid button:has(img.img-broken) { min-height: 120px; background: var(--grey); }
+
+/* ---------- Lines, not boxes (Dec 2026 feedback) ----------
+   One corner for everything, pictures and UI alike (--r; the map's cards use the same by default).
+   No filled boxes or pills: the header's places and tools are plain text and pictograms, the chosen one
+   in light grey. What has to sit over the map or the page (the dock, lists, panels, cards) is the
+   page's black with one hairline round it. Everything lines up on the page margin (--edge). */
+:root { --r: 2px; --edge: 20px; --dim: #6e6e73; --lit: #d8d8dc; --mode-w: 62px; --avatar: 32px; }
+
+.glass, .inspector, .dock-bar, .pop, .suggest, .tool-search .suggest, .picker, .toast, .sheet, .coach {
+  background: var(--white); border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--line);
+}
+.btn, .btn.primary, .btn.small, .btn.outline, .chip, .segmented, .tool, .tool-search, input.tool-search, .keys kbd,
+.pop-item, .head-tabs, .head-tabs a, .dock-bar .tool, .dock-bar .tool-search,
+.lib-img, .ref-grid li, .picker-grid button, .thumbs img, .brief-thumbs img, .agreed-refs img, .cover,
+.project-card, .project-card .cover, .new-card, .inspector .detail img, .lightbox img { border-radius: var(--r); }
+
+/* Header: text and pictograms only */
+.head-tabs, .head-tabs.glass { padding: 0; gap: 4px; background: none; box-shadow: none; }
+.head-tabs a { padding: 0 10px; color: var(--dim); }
+.head-tabs a:hover { background: none; color: var(--lit); }
+.head-tabs a[aria-current] { background: none; color: var(--lit); }
+.tool, .tool.icon { background: none; color: var(--dim); }
+.tool:hover, .tool[aria-pressed="true"], .dock-bar .tool:hover { background: none; color: var(--lit); }
+.tool.glass { box-shadow: inset 0 0 0 1px var(--line); } /* a button that stands alone (New project) keeps its outline */
+
+/* The view picker: the chosen pictogram only; click it and the three spread out (labels and all) */
+.mode-pick { display: flex; align-items: center; height: 36px; }
+.mode-pick button {
+  display: flex; align-items: center; justify-content: center; gap: 6px; height: 36px; width: var(--mode-w); padding: 0; overflow: hidden; white-space: nowrap;
+  border: 0; background: none; color: var(--dim); font-size: 13px; cursor: pointer;
+  transition: width 0.4s var(--ease-out), opacity 0.25s, color 0.15s, transform 0.5s var(--spring);
+}
+.mode-pick button svg { flex: none; }
+.mode-pick button span { max-width: 40px; overflow: hidden; transition: max-width 0.4s var(--ease-out), opacity 0.25s; }
+.mode-pick button:hover, .mode-pick button[aria-pressed="true"] { color: var(--lit); }
+.mode-pick:not(.open) button:not([aria-pressed="true"]) { width: 0; opacity: 0; pointer-events: none; }
+.mode-pick:not(.open) button[aria-pressed="true"] { width: 34px; }
+.mode-pick:not(.open) button { gap: 0; }
+.mode-pick:not(.open) button span { max-width: 0; opacity: 0; }
+
+/* Lists and panels: black with a hairline, no shadow; rows are text, the chosen one light grey */
+.pop { background: var(--white); box-shadow: inset 0 0 0 1px var(--line); }
+.pop-item, .pop-item:hover, .pop-item[aria-current] { background: none; }
+.pop-item { color: var(--dim); }
+.pop-item:hover, .pop-item[aria-current] { color: var(--lit); }
+.suggest li[aria-selected="true"] { background: none; color: var(--lit); }
+/* choices (3D height, All / With my tags): words side by side, the chosen one light grey and underlined */
+.segmented, .tag-chips .segmented { gap: 14px; padding: 0; background: none; box-shadow: none; border-radius: 0; overflow: visible; }
+.segmented button, .segmented button + button, .segmented button[aria-pressed="true"] { flex: none; padding: 0; background: none; box-shadow: none; font-weight: 400; color: var(--dim); }
+.segmented button:hover { color: var(--lit); }
+.segmented button[aria-pressed="true"] { color: var(--lit); box-shadow: inset 0 -1px 0 var(--lit); }
+/* tags: plain words; a chosen one (a filter) gets the hairline */
+.chip, .chip:hover { background: none; box-shadow: none; color: var(--dim); }
+.chip:hover { color: var(--lit); }
+.chip:not(.on) { padding-left: 0; padding-right: 14px; } /* the word starts on the picture's edge; the space goes after it */
+.chip.on { background: none; color: var(--lit); box-shadow: inset 0 0 0 1px var(--lit); }
+/* project cards are a picture and words, not a box */
+.project-card, .project-card.glass { background: none; box-shadow: none; }
+.keys kbd { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--dim); }
+
+/* The dock: one hairline box; the search inside it is open, divided from Viewing by a hairline */
+.dock-bar { padding: 0; gap: 0; box-shadow: inset 0 0 0 1px var(--line); }
+.dock-bar .tool-search { background: none; box-shadow: inset 1px 0 0 var(--line); }
+.tool-search:focus-within, input.tool-search:focus-visible { box-shadow: inset 0 0 0 1px var(--dim); }
+.dock-bar .tool-search:focus-within { box-shadow: inset 1px 0 0 var(--line); }
+
+/* Right column: the Display settings and a clicked picture share it — the same width, right edge on the
+   page margin (where ⋯ ends), top just under the header */
+.app-head { padding: 0 var(--edge); }
+.inspector { top: var(--head-h); right: var(--edge); bottom: var(--edge); }
+.tune-pick { position: static; }
+.inspector { right: var(--edge); }
+/* the Display settings reach from the view picker's left edge (spread out) to the profile picture's right */
+.tune-pick .pop { position: fixed; top: var(--head-h); right: var(--edge); width: calc(3 * var(--mode-w) + 36px + var(--avatar) + 16px); padding: 16px; transform-origin: top right; }
+.map-grid { padding-left: var(--edge); padding-right: var(--edge); }
+
+/* ---------- Floating controls: rounded, frosted (Dec 2026, 2nd round) ----------
+   The map's search dock, the Display settings and the profile menu float over the picture as rounded
+   frosted boxes (what's behind shows through, blurred). Chosen tags are small frosted buttons. */
+:root { --frost: rgba(62, 62, 66, 0.42); --frost-lit: rgba(132, 132, 140, 0.48); --frost-blur: blur(24px) saturate(140%); --frost-r: 14px; } /* --frost-lit: the same grey, lighter (chosen tags, buttons) */
+.dock-bar::before, .map-dock .pop, .map-dock .suggest, .tune-pick .pop, .head-menu .pop, input.tool-search {
+  background: var(--frost); border-radius: var(--frost-r); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  -webkit-backdrop-filter: var(--frost-blur) !important; backdrop-filter: var(--frost-blur) !important;
+}
+/* The dock's frost is on a layer behind it: a box with its own backdrop blur would stop the lists
+   inside it (Viewing, tag suggestions) from blurring what's behind them */
+.dock-bar { position: relative; background: none; border-radius: var(--frost-r); box-shadow: none; }
+.dock-bar::before { content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.dock-bar:focus-within::before { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18); }
+/* ⌘ K: just the letters */
+.keys kbd { min-width: 0; padding: 0 1px; background: none; box-shadow: none; color: var(--dim); }
+/* how many references, above the chosen tags */
+.dock-count { margin: 0; color: var(--muted); font-size: 13px; text-align: center; }
+.dock-bar .tool-search { box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.1); border-radius: 0; }
+.dock-bar .tool { border-radius: var(--frost-r) 0 0 var(--frost-r); }
+.chip.on {
+  padding: 0 10px; background: var(--frost-lit); color: #fff; border-radius: 8px; box-shadow: none;
+  -webkit-backdrop-filter: var(--frost-blur) !important; backdrop-filter: var(--frost-blur) !important;
+}
+.chip.on:hover { background: rgba(150, 150, 158, 0.6); }
+
+/* Profile picture at the far right (not signed in: a blank one); hover or focus shows the menu */
+.head-menu { position: relative; display: flex; align-items: center; }
+.avatar {
+  display: grid; place-items: center; width: var(--avatar); height: var(--avatar); padding: 0; border: 0; border-radius: 50%; overflow: hidden; cursor: pointer;
+  background: var(--frost); color: #a1a1a6; -webkit-backdrop-filter: var(--frost-blur) !important; backdrop-filter: var(--frost-blur) !important;
+  transition: color 0.15s, box-shadow 0.15s;
+}
+.avatar svg { width: 20px; height: 20px; }
+.head-menu:hover .avatar, .avatar:focus-visible { color: var(--lit); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25); }
+.head-menu .pop { right: 0; top: calc(100% + 8px); visibility: hidden; opacity: 0; transform: translateY(-4px); animation: none; transition: opacity 0.2s, transform 0.25s var(--ease-out), visibility 0s 0.2s; }
+.head-menu::after { content: ""; position: absolute; left: -16px; right: 0; top: 100%; height: 10px; } /* keeps the hover across the gap */
+.head-menu:hover .pop, .head-menu:focus-within .pop { visibility: visible; opacity: 1; transform: none; transition: opacity 0.2s, transform 0.25s var(--ease-out); }
+.pop-rule { margin: 4px 10px; border: 0; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+
+/* Dock: the same room at both ends (Viewing on the left, ⌘ K on the right) */
+.dock-bar .tool { padding-left: 18px; }
+.dock-bar .tool-search { padding-right: 18px; }
+
+/* Display sliders: a small knob */
+.tuning input[type="range"]::-webkit-slider-thumb { width: 11px; height: 11px; margin-top: -3.5px; }
+.tuning input[type="range"]::-moz-range-thumb { width: 11px; height: 11px; }
+
+/* ---------- Projects and Library: the map's language ----------
+   Panels are the frosted, rounded boxes of the map's controls (no hairline); what sits inside them
+   (spec points, stats, fields) is a lighter rounded well; buttons that aren't the one main action are
+   the chosen tags' lighter frost. Pictures keep their small corner. */
+:root { --soft: 10px; --well: rgba(255, 255, 255, 0.05); }
+.glass, .inspector, .sheet, .toast, .picker, .import-notice, .coach, .new-card {
+  background: var(--frost); border: 0; border-radius: var(--frost-r); box-shadow: none;
+  -webkit-backdrop-filter: var(--frost-blur) !important; backdrop-filter: var(--frost-blur) !important;
+}
+.spec-item, .word-check, .link-stats div, .designer-note { background: var(--well); border-radius: var(--soft); }
+input.note, .fields input, .meta-inputs input, .add-point input, .link-row input, .picker-tools input, .brief-send input,
+.add-bar form input, .bulk-bar form input, .feedback-form textarea, .feedback-form select {
+  background: var(--well); border-radius: var(--soft); box-shadow: none;
+}
+input.note:focus-visible, .fields input:focus-visible, .meta-inputs input:focus-visible, .add-point input:focus-visible, .link-row input:focus-visible,
+.picker-tools input:focus-visible, .add-bar form input:focus-visible, .bulk-bar form input:focus-visible { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25); }
+.btn.primary { border-radius: var(--soft); }
+.btn.outline, .tool.glass { background: var(--frost-lit); color: #fff; border-radius: var(--soft); box-shadow: none; }
+.btn.outline:hover, .tool.glass:hover { background: rgba(150, 150, 158, 0.6); }
+.project-card .cover { border-radius: var(--soft); box-shadow: none; }
+.new-card { border: 0; }
+.new-card:hover { background: rgba(80, 80, 86, 0.5); }
+
+/* The dock is a .glass too, but its frost is on the layer behind it (see above): it must not blur
+   itself, or the lists that open from it (Viewing, tag suggestions) can't blur what's behind them */
+.dock-bar.glass { background: none; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+
+/* Pages scroll under the header: solid to just below its controls (48 px), then a short fade that ends
+   before the page's first row (72 px) */
+.app-head::before { inset: 0 0 -4px; background: linear-gradient(var(--white) 48px, transparent); }
+
+/* Opening: Skip, a frosted pill like the dock */
+.opening-skip { position: absolute; right: var(--edge); bottom: 24px; height: 36px; padding: 0 18px; border: 0; border-radius: var(--soft); background: var(--frost); -webkit-backdrop-filter: var(--frost-blur); backdrop-filter: var(--frost-blur); color: var(--lit); font: inherit; font-size: 13px; cursor: pointer; transition: background .2s, color .2s; }
+.opening-skip:hover { background: var(--frost-lit); color: #fff; }

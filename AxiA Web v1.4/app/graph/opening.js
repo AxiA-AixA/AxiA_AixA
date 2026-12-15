@@ -16,10 +16,16 @@
 // so they shove without shaking. As each card slows it homes in on its exact place and shrinks to
 // the map's size (eased like Lovelace's: 1 − e^(−dt/130 ms)).
 //
+// More than the map's own references pour out (POUR_N): the newest pictures in the library ("extra")
+// and, where the library is short of pictures (someone new), glowing white dots — the brand's motif.
+// Those don't belong on the map: as the camera pulls back they gather back into the symbol and fade.
+//
 // createOpening(canvas, targets, { bg, grey, font, full, onLand, onEnd }) -> { skip(), stop() }
 // full: first visit — before the pour, the slogan scene (see drawIntro); otherwise straight to the pour.
 //   targets: from the map (window px): [{ n (node, n.img), kind: "ref" | "hub" | "centre", x, y, size, corner, alpha }]
 
+const SPEED = 2;              // the whole film runs this much faster than the timings below (feedback: twice as fast)
+const POUR_N = 300;           // cards in the pour: the map's references, then the library's newest pictures, then glowing dots
 const LOGO_IN = 0.3;          // s: the symbol appears
 const POUR_AT = 0.28;         // s: the shower starts
 const POUR_S = 1.8;           // s: how long it pours: a burst that slows to a trickle (the film: 14 → 340 files in ~0.5 s, then still)
@@ -52,14 +58,16 @@ import { MOVE, SPRITE, SPRITE_L, bezier, sprite as spriteOf, prewarm } from "./m
 export function createOpening(canvas, targets, opts = {}) {
   const ctx = canvas.getContext("2d");
   const SYMBOL = new Path2D(SYMBOL_D); // made here, in the browser (the page is also rendered on the server)
-  const start = performance.now() / 1000;
+  const clock = () => (performance.now() / 1000) * SPEED;
+  const start = clock();
   const centre = targets.find((o) => o.kind === "centre") ?? { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
   const cx = centre.x, cy = centre.y;
   // the references, nearest their place first (the middle fills, the edge is reached last)
   const refs = targets.filter((o) => o.kind === "ref").sort((a, b) => Math.hypot(a.x - cx, a.y - cy) - Math.hypot(b.x - cx, b.y - cy));
+  const extras = targets.filter((o) => o.kind === "extra"); // still loading when it pours out: it comes out as a dot
   const cards = [];
   const byNode = new Map(targets.map((o) => [o.n, o]));
-  let last = start, raf = 0, landedAt = null, out = 0;
+  let last = start, el = 0, raf = 0, landedAt = null, out = 0; // el: film time, which waits out any stall (a busy page) rather than skipping ahead
 
   // A card: free position (fx, fy) in the map's units around the centre, a depth d, and its map
   // place (tx, ty). On screen it is at centre + position × zoom × perspective, where the perspective
@@ -78,16 +86,19 @@ export function createOpening(canvas, targets, opts = {}) {
   // spreads, like the film's braking — and no two cards ever overlap: a new card grows out of the
   // middle into the room the others have just made. Then they all drift to their places on the map
   // together while the camera pulls back and the plane flattens out.
-  const N = refs.length, sizeMax = Math.max(1, ...refs.map((o) => o.size));
-  // the pile ends as wide as the map itself, so when the camera is back the cards only shuffle into
-  // place — they never shrink past the map and spread out again (and never closer than PACK card sizes)
-  const rMap0 = Math.max(1, ...refs.map((o) => Math.hypot(o.x - cx, o.y - cy)));
-  const step0 = Math.max(sizeMax * PACK, (rMap0 * 0.92) / Math.sqrt(Math.max(1, N))), Rend = step0 * Math.sqrt(N) || 1; // spiral step and final radius (map units)
-  // in the pile the cards are shown bigger than on the map, filling the spiral as densely as the film
-  // (a card's width = 0.72 of the step; still clear of its neighbours), and shrink to map size as they settle
-  // the pile is as wide as that part of the map (so nothing shrinks past it and spreads out again);
-  // its cards are shown big enough that the gap between neighbours (≈1.9 steps apart) is a thin, even line
-  const FILL = Math.max(1, Math.min(6, (step0 * 1.2) / sizeMax));
+  const N = refs.length, sizeMax = Math.max(1, ...refs.map((o) => o.size), ...extras.map((o) => o.size));
+  // What pours: the map's references first, then the library's newest pictures, then dots up to POUR_N
+  const pics = [...refs.slice(0, POUR_N), ...extras].slice(0, POUR_N);
+  const MR = pics.filter((o) => o.kind === "ref").length; // map references in the pour (any more come up in place)
+  const dotSize = () => sizeMax * (0.1 + 0.3 * Math.random() ** 3); // mostly small, a few bright big ones
+  const dots = Array.from({ length: POUR_N - pics.length }, () => ({ kind: "dot", n: null, x: cx, y: cy, alpha: 0, corner: 0 }));
+  const M = POUR_N;
+  let paint = null; // off-screen canvas the slogan letters are painted on
+  // many small cards: the pile reaches about the edge of the screen while the camera is close in
+  const W0 = canvas.clientWidth || innerWidth, H0 = canvas.clientHeight || innerHeight;
+  const STEP0 = (0.5 * Math.max(W0, H0)) / ZOOM_IN / Math.sqrt(M + 1.6);
+  // a card a little narrower than the gap to its neighbours (≈1.9 steps apart), shrinking to map size as it settles
+  const FILL = Math.max(0.5, Math.min(6, (STEP0 * 1.15) / sizeMax));
   // The pour, re-measured from the Legora film (blob tracking, 1.36–1.9 s): files come out of one
   // point and the field fills in ~0.5 s; between frames a file moves about the same distance whatever
   // its distance from the source — so it is not a disc growing from the middle (inner ones fast, outer
@@ -99,9 +110,8 @@ export function createOpening(canvas, targets, opts = {}) {
   // Successive cards go to rays far apart (golden order), so the shoves ripple all round the symbol.
   // Only the cards nearest the centre pour (the film's field is a few hundred files; a thousand would
   // have to fly); the rest of the map comes up in place round them as the camera pulls back.
-  const M = Math.min(N, 100);
   const symMap0 = ((46 * 1000) / 532.7 / 2 + 6) / ZOOM_IN;             // the symbol's half-width in the pile (map units)
-  const STEP = step0;                   // the sunflower step: each card gets π·STEP² of room, neighbours ≈1.9·STEP apart
+  const STEP = STEP0;                   // the sunflower step: each card gets π·STEP² of room, neighbours ≈1.9·STEP apart
   const CORE = 1.6;                                                     // places' worth of room round the symbol: a new card comes in right there
   const PUSH = MOVE, PUSH_D = MOVE_S;                                   // a shove: the map's move — slow start, long soft landing
   const flowP = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : (1 - Math.exp(-u / 0.42)) / (1 - Math.exp(-1 / 0.42)));
@@ -117,7 +127,7 @@ export function createOpening(canvas, targets, opts = {}) {
     let acc = 0;
     for (let k = M - 1; k >= 0; k--) { after[k] = acc; own[k] = PUSH(clamp01((t - bornAt[k]) / PUSH_D)); acc += own[k]; }
   }
-  const Rpile = Math.sqrt(STEP * STEP * (M + CORE) + symMap0 * symMap0);
+  const Rpile = Math.sqrt(STEP * STEP * (M + CORE) + symMap0 * symMap0), Rend = Rpile;
   function pilePos(k, t, symR = symMap0) {
     let n, e = 1;
     if (t === Infinity) n = M - 1 - k; else { room(t); n = after[k]; e = own[k]; }
@@ -134,33 +144,38 @@ export function createOpening(canvas, targets, opts = {}) {
   const SETTLE = bezier(0.42, 0, 0.3, 1);
 
   const HOME_LEN = Math.max(0.9, PULL_AT + PULL_S - HOME_AT); // …until the camera is back
-  // which card goes where: each place in the finished pile takes the reference (of the M nearest the
-  // centre) whose map place is nearest the same spot of the map, so the drift to the map is short
-  const order = [];
+  // which card goes where: each map reference takes the place in the finished pile nearest its own
+  // spot on the map, so its drift to the map is short; pictures and dots fill the other places at random
+  const order = new Array(M);
   {
-    const left = refs.slice(0, M).map((o) => ({ o, x: o.x - cx, y: o.y - cy }));
-    const rMap = Math.max(1, ...left.map((q) => Math.hypot(q.x, q.y)));
-    for (let k = 0; k < M; k++) {
-      const p = spiral(k);
-      let best = 0, bs = Infinity;
-      left.forEach((q, i) => { const d = Math.hypot(q.x / rMap - p.x / Rpile, q.y / rMap - p.y / Rpile); if (d < bs) { bs = d; best = i; } });
-      order.push(left.splice(best, 1)[0].o);
+    const free = new Set(Array.from({ length: M }, (_, k) => k)), P = [...free].map(spiral);
+    const mine = pics.filter((o) => o.kind === "ref");
+    const rMap = Math.max(1, ...mine.map((o) => Math.hypot(o.x - cx, o.y - cy)));
+    for (const o of mine) {
+      let best = -1, bs = Infinity;
+      for (const k of free) { const d = Math.hypot((o.x - cx) / rMap - P[k].x / Rpile, (o.y - cy) / rMap - P[k].y / Rpile); if (d < bs) { bs = d; best = k; } }
+      order[best] = o; free.delete(best);
     }
+    const rest = [...pics.filter((o) => o.kind !== "ref"), ...dots];
+    for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+    let i = 0; for (const k of free) order[k] = rest[i++];
   }
-  let count = 0; // cards out so far
+  let count = 0, restOut = false; // cards out so far
 
   let pileFront = 0; // px from the middle: how far the pile reaches along the slogan's line
 
   function emit(t) {
     while (out < M && bornAt[out] <= t) {
       const o = order[out], k = out++;
-      cards.push({ o, k, tx: o.x - cx, ty: o.y - cy, born: bornAt[k], h: 0, px: null, py: null });
+      const home = o.kind === "ref"; // map references land on the map; pictures and dots gather into the symbol
+      const dot = !home && !o.n?.img; // a dot, or a picture that hasn't loaded yet
+      cards.push({ o, k, dot, ds: dot ? dotSize() : 0, tx: home ? o.x - cx : 0, ty: home ? o.y - cy : 0, born: bornAt[k], h: 0, px: null, py: null });
     }
     count = out;
     // the rest of the map: already in its place, coming up round the pile as the camera pulls back
-    if (out === M && M < N && t >= HOME_AT) {
-      for (const o of refs.slice(M)) cards.push({ o, k: -1, rest: true, tx: o.x - cx, ty: o.y - cy, born: HOME_AT, h: 1, g: 0.6, px: null, py: null });
-      out = N;
+    if (!restOut && out === M && MR < N && t >= HOME_AT) {
+      for (const o of refs.slice(MR)) cards.push({ o, k: -1, rest: true, tx: o.x - cx, ty: o.y - cy, born: HOME_AT, h: 1, g: 0.6, px: null, py: null });
+      restOut = true;
     }
   }
 
@@ -190,7 +205,8 @@ export function createOpening(canvas, targets, opts = {}) {
       c.S = C.Z * d;
       const par = d - 1;
       c.x = cx + wx * c.S + orb.x * par; c.y = cy + wy * sq * c.S + orb.y * par;
-      c.size = c.o.size * (c.rest ? c.g : c.g + (1 - c.g) * h) * c.S * (FILL + (1 - FILL) * h);
+      c.size = (c.dot ? c.ds : c.o.size * (c.rest ? c.g : c.g + (1 - c.g) * h) * (FILL + (1 - FILL) * h)) * c.S
+        * (c.o.kind === "ref" ? 1 : 1 - 0.75 * h); // gathering into the symbol, smaller as they go
       c.sq = sq; // the card lies on the plane: foreshortened with it, so neighbours never touch
       c.depth = d; c.vis = true;
     }
@@ -200,9 +216,27 @@ export function createOpening(canvas, targets, opts = {}) {
   }
 
   // Small cards are drawn from a 64 px sprite made off the main thread (motion.js); start them all now
-  prewarm(refs.map((o) => o.n?.img).filter(Boolean));
+  prewarm(pics.map((o) => o.n?.img).filter(Boolean));
+  // a glowing dot (the brand's motif, as in the graphic generator): a bright core in a soft glow
+  let glowSprite = null;
+  const glow = () => {
+    if (glowSprite) return glowSprite;
+    const c = document.createElement("canvas"); c.width = c.height = 64;
+    const x = c.getContext("2d"), g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    g.addColorStop(0, "rgba(255,255,255,1)"); g.addColorStop(0.16, "rgba(255,255,255,1)"); g.addColorStop(0.2, "rgba(255,255,255,0.22)");
+    g.addColorStop(0.4, "rgba(255,255,255,0.05)"); g.addColorStop(0.7, "rgba(255,255,255,0)"); // a crisp point, a short glow
+    x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+    return (glowSprite = c);
+  };
 
   function drawCard(c, x, y, size, alpha, dpr) {
+    if (c.dot) {
+      const s4 = size * 4; // the glow reaches well past the core
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = clamp01(alpha); ctx.globalCompositeOperation = "lighter";
+      ctx.drawImage(glow(), x - s4 / 2, y - s4 / 2, s4, s4);
+      ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+      return;
+    }
     const hy = size * (c.sq ?? 1) / 2; // half height: the card foreshortened with the plane it lies on
     const r = size / 2, cr = size * Math.min(0.15, (c.o.corner || 0) / Math.max(1, c.o.size) || 0.14); // same rounding as the map's card
     if (size * dpr <= SPRITE_L * 1.15) { // big cards from a 128 px sprite (made when first needed), not the photo clipped every frame
@@ -243,7 +277,7 @@ export function createOpening(canvas, targets, opts = {}) {
       const hubAt = (n) => { const o = byNode.get(n); return o ? { x: cx + (o.x - cx) * C.Z, y: cy + (o.y - cy) * C.Z } : null; };
       // one path per strength (a thousand separate strokes a frame made the pull-back stutter)
       const hubs = new Map(), paths = new Map();
-      for (const c of cards) for (const par of c.o.n?.parents ?? []) {
+      for (const c of cards) for (const par of c.o.kind === "ref" ? c.o.n?.parents ?? [] : []) {
         let h = hubs.get(par); if (h === undefined) hubs.set(par, (h = hubAt(par)));
         if (!h) continue;
         const a = Math.round(LINE_REF * (c.o.alpha ?? 1) * lineK * clamp01(c.h * 1.4) * 400) / 400;
@@ -288,44 +322,27 @@ export function createOpening(canvas, targets, opts = {}) {
   }
 
   // ---------- the slogan scene (first visit) ----------
-  // One line builds from the middle, element by element, re-centring as it grows: a few references
-  // with the slogan's words between them — "▢ Every ▢ reference, ▢ in ▢ relation. ▢". It holds a
-  // beat to be read; then the AxiA symbol opens up in the middle of the line and shoves the two halves
-  // apart (as the search field does in the Legora film); then the references pour out of the symbol
+  // One line in the middle, the slogan's words only — "Every reference in relation": every stroke of
+  // every letter draws itself at once, each from its own starting point, glowing, then the letters fill
+  // dark inside their glow. It holds a beat to be read; then the line parts in the middle, the two halves
+  // moving apart, and the AxiA symbol comes up in the room they leave; then the references pour out of the symbol
   // and push the line away off both sides, and the map forms.
-  const PICK = refs.filter((o) => o.n?.img);
-  const LINE = [];
-  { const words = [["Every", 0], ["reference", 0], ["in", 0], ["relation", 1]]; // 1: the brighter word
-    let k = 0; const img = () => PICK.length ? { kind: "img", o: PICK[k++ % PICK.length] } : null;
-    LINE.push(img()); for (const [w, hi] of words) { LINE.push({ kind: "word", w, hi }); LINE.push(img()); } }
-  const ITEMS = LINE.filter(Boolean);
-  // slow enough to read: a picture comes quickly, a word stays a moment before the next thing
-  const LINE_AT = 0.4, AFTER_IMG = 0.22, AFTER_WORD = 0.5, HOLD = 1.0;
-  const appearAt = []; { let t = LINE_AT; for (const it of ITEMS) { appearAt.push(t); t += it.kind === "word" ? AFTER_WORD : AFTER_IMG; } }
-  const SPLIT_AT = (appearAt[appearAt.length - 1] ?? LINE_AT) + AFTER_WORD + HOLD; // then the symbol opens the line
+  const ITEMS = [["Every", 0], ["reference", 0], ["in", 0], ["relation", 1]].map(([w, hi]) => ({ kind: "word", w, hi })); // 1: the brighter word
+  // the whole line at once: the strokes draw (DRAW_S), the letters fill in (FILL_S), it holds to be read
+  const LINE_AT = 0.3, DRAW_S = 1.8, FILL_S = 0.5, HOLD = 0.9;
+  const appearAt = ITEMS.map(() => LINE_AT);
+  const SPLIT_AT = LINE_AT + DRAW_S + FILL_S * 0.6 + HOLD; // then the symbol opens the line
   // The push, in chanwoolee.com's move: cubic-bezier(.6,0,.1,1) over 0.44–0.76 s, each element setting
   // off 30 ms after the one before it — here from the symbol outward, so the shove travels along the line
   const PUSH_AFTER = 0.12, PUSH_S = 0.56, CASCADE = 0.03, OUT_S = 0.76;
-  const INTRO = opts.full && ITEMS.length ? SPLIT_AT + PUSH_AFTER + PUSH_S + 0.15 : 0;
+  // the symbol comes up only once the line has parted round it (it never sits on a letter)
+  const SYM_AT = SPLIT_AT + PUSH_AFTER + PUSH_S * 0.85, SYM_S = 0.5;
+  const INTRO = opts.full && ITEMS.length ? SYM_AT + SYM_S + 0.1 : 0;
   const BURST = OUT_S + 0.2;                                         // the line is shoved off as the pour begins
-  const SOFT = bezier(0.22, 1, 0.36, 1), POP = bezier(0.34, 1.4, 0.44, 1);
+  const SOFT = bezier(0.22, 1, 0.36, 1);
   const SPRING_W = 22, SPRING_Z = 0.82;                               // how each element glides to its place
   const lineState = ITEMS.map(() => ({ x: 0, v: 0, init: false }));
   let lineLast = null, lastHw = null;
-
-  function drawRowCard(o, x, y, size, sx, alpha, dpr) {
-    if (alpha <= 0.01 || size < 1) return;
-    const img = o.n?.img, sp = img ? spriteOf(img) : null;
-    ctx.save();
-    ctx.setTransform(dpr * Math.max(0.02, sx), 0, 0, dpr, dpr * x, dpr * y);
-    ctx.globalAlpha = clamp01(alpha);
-    if (sp) ctx.drawImage(sp, -size / 2, -size / 2, size, size);
-    else {
-      ctx.beginPath(); ctx.roundRect(-size / 2, -size / 2, size, size, size * 0.15); ctx.fillStyle = opts.grey || "#2a2a2d"; ctx.fill();
-      if (img) { ctx.clip(); const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, sd = Math.min(iw, ih); ctx.drawImage(img, (iw - sd) / 2, (ih - sd) / 2, sd, sd, -size / 2, -size / 2, size, size); }
-    }
-    ctx.restore();
-  }
 
   function drawIntro(u, burst = 0) {
     const dpr = Math.min(1.5, window.devicePixelRatio || 1), W = canvas.clientWidth, H = canvas.clientHeight;
@@ -335,10 +352,11 @@ export function createOpening(canvas, targets, opts = {}) {
       ctx.fillStyle = opts.bg || "#000"; ctx.fillRect(0, 0, W, H);
     }
     const dt = lineLast == null ? 0 : Math.min(1 / 30, Math.max(0, u - lineLast)); lineLast = u;
-    const fs = Math.round(Math.max(22, Math.min(36, W * 0.026))), size = Math.round(fs * 1.7), gap = Math.round(fs * 0.62);
+    const fs = Math.round(Math.max(15, Math.min(20, W * 0.0135))), gap = Math.round(fs * 0.32); // small: the pictures, not the words, are the show
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.font = `500 ${fs}px ${opts.font || "system-ui, sans-serif"}`;
-    const wOf = (it) => (it.kind === "img" ? size : ctx.measureText(it.w).width);
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const wOf = (it) => ctx.measureText(it.w).width;
     // the line as it stands: the elements out so far, centred (each glides to its place on a spring)
     const shown = ITEMS.filter((_, k) => appearAt[k] <= u).length;
     const total = ITEMS.slice(0, shown).reduce((t, it) => t + wOf(it), 0) + gap * Math.max(0, shown - 1);
@@ -347,7 +365,7 @@ export function createOpening(canvas, targets, opts = {}) {
     // Then the symbol opens in the middle and shoves the two halves apart, each element 30 ms after the
     // one nearer the symbol (the shove travelling outward), on the move curve; when the pour begins, they
     // are shoved again, off the screen, the same way.
-    const symHalf = ((46 * 1000) / 532.7) / 2, R1 = symHalf + gap * 0.9;
+    const symHalf = ((46 * 1000) / 532.7) / 2, CLEAR = symHalf + fs * 0.9; // the room each half leaves the symbol
     for (let k = 0; k < shown; k++) {
       const it = ITEMS[k], w = wOf(it), want = x0 + w / 2; x0 += w + gap;
       const s2 = lineState[k];
@@ -360,12 +378,15 @@ export function createOpening(canvas, targets, opts = {}) {
         const body = [];
         for (let k = 0; k < shown; k++) if (lineState[k].side === side) body.push(k);
         body.sort((p, q) => side * (lineState[p].base - lineState[q].base)); // from the symbol outward
+        // how far this half moves out: enough that its innermost word (which may reach over the
+        // middle) ends CLEAR of the centre
+        const inner = body.length ? side * (lineState[body[0]].base - cx) - wOf(ITEMS[body[0]]) / 2 : 0, R1 = Math.max(0, CLEAR - inner);
         let ahead = 0;
         body.forEach((k, j) => {
           const s2 = lineState[k], far = Math.abs(s2.base - cx) / (W / 2);
           s2.ahead = ahead; ahead += wOf(ITEMS[k]) + gap;
-          const open = MOVE(clamp01((u - SPLIT_AT - PUSH_AFTER - j * CASCADE) / PUSH_S));
           const lead = body.length - 1 - j;                                 // moving out, the leading edge (outermost) sets off first, as on chanwoolee.com
+          const open = MOVE(clamp01((u - SPLIT_AT - PUSH_AFTER - lead * CASCADE) / PUSH_S)); // outer first, so the spaces between words never close
           const off = burst ? MOVE(clamp01((burst * BURST - lead * CASCADE) / OUT_S)) : 0; // a slow start: what moves them first is the pile touching them
           // once the pour begins, nothing of the line may be inside the pile: each element is pushed
           // ahead of the pile's edge (and the ones beyond it ahead of that), so they part, never overlap
@@ -381,23 +402,37 @@ export function createOpening(canvas, targets, opts = {}) {
     for (let k = 0; k < shown; k++) {
       const it = ITEMS[k], s2 = lineState[k];
       // as the pour pushes them they go quickly (0.22 s), so they never sit over a card
-      const age = u - appearAt[k], a = SOFT(clamp01(age / 0.4)) * (burst ? 1 - clamp01(((s2.off ?? 0) - 0.1) / 0.75) : 1); // fades as it is shoved out, on the same move
-      if (it.kind === "img") {
-        const flip = Math.abs(Math.cos((Math.PI / 2) * (1 - SOFT(clamp01(age / 0.45)))));
-        drawRowCard(it.o, s2.x, cy, size * (0.55 + 0.45 * POP(clamp01(age / 0.45))), flip, a, dpr);
-      } else {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.textAlign = "center"; ctx.textBaseline = "middle";
-        ctx.globalAlpha = a; ctx.fillStyle = it.hi ? "#ffffff" : "#a1a1a6";
-        ctx.fillText(it.w, s2.x, cy + (1 - SOFT(clamp01(age / 0.4))) * 8);
-        ctx.globalAlpha = 1;
+      const age = u - appearAt[k], a = burst ? 1 - clamp01(((s2.off ?? 0) - 0.1) / 0.75) : 1; // fades as it is shoved out, on the same move
+      // Each letter is painted in, not outlined: a broad brush runs along every outline of every letter at once
+      // (a dash as long as any outline, slid along, each from its own starting point), kept only inside the
+      // letters. Drawn off-screen, then laid down with a soft glow that fades once the letters are whole.
+      const drawn = easeInOutCubic(clamp01(age / DRAW_S)), fill = SOFT(clamp01((age - DRAW_S * 0.75) / FILL_S)), L = fs * 3.5; // about the longest outline of a letter
+      const light = it.hi ? "#ffffff" : "#c7c7cc";
+      if (fill >= 1) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = a; ctx.fillStyle = light; ctx.fillText(it.w, s2.x, cy); } // whole: plain text
+      else {
+        // painted on a strip just the height of the line (not the whole screen), so each frame stays cheap
+        const top = cy - fs * 1.5, sh = Math.ceil(fs * 3 * dpr);
+        if (!paint) paint = document.createElement("canvas");
+        if (paint.width !== canvas.width || paint.height !== sh) { paint.width = canvas.width; paint.height = sh; }
+        const pc = paint.getContext("2d");
+        pc.setTransform(1, 0, 0, 1, 0, 0); pc.globalCompositeOperation = "source-over"; pc.clearRect(0, 0, paint.width, sh);
+        pc.setTransform(dpr, 0, 0, dpr, 0, -top * dpr); pc.font = ctx.font; pc.textAlign = "center"; pc.textBaseline = "middle";
+        pc.strokeStyle = pc.fillStyle = light; pc.lineCap = "round";
+        pc.lineWidth = fs * 0.3; pc.setLineDash([L, L]); pc.lineDashOffset = L * (1 - drawn);
+        pc.strokeText(it.w, s2.x, cy);
+        if (fill > 0) { pc.setLineDash([]); pc.globalAlpha = fill; pc.fillText(it.w, s2.x, cy); pc.globalAlpha = 1; } // close any gaps the brush left
+        pc.globalCompositeOperation = "destination-in"; pc.fillText(it.w, s2.x, cy);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.shadowColor = `rgba(255,255,255,${(it.hi ? 0.5 : 0.35) * (1 - fill)})`; ctx.shadowBlur = fs * 1.3 * dpr;
+        ctx.globalAlpha = a; ctx.drawImage(paint, 0, Math.round(top * dpr));
       }
+      ctx.shadowBlur = 0; ctx.shadowColor = "transparent"; ctx.globalAlpha = 1;
     }
     if (burst) return;
     // the symbol, opening up in the middle of the line (a little spring), at the size the pour starts from
-    if (u > SPLIT_AT + PUSH_AFTER) {
-      // it grows exactly as the room opens (the same curve, a touch behind), so it is what does the shoving
-      const e = MOVE(clamp01((u - SPLIT_AT - PUSH_AFTER - 0.02) / PUSH_S)), hh = 46 * e, ww = (hh * 1000) / 532.7;
+    if (u > SYM_AT) {
+      // it grows into the room the line has made
+      const e = MOVE(clamp01((u - SYM_AT) / SYM_S)), hh = 46 * e, ww = (hh * 1000) / 532.7;
       ctx.save();
       ctx.setTransform((dpr * ww) / 1000, 0, 0, (dpr * hh) / 532.7, dpr * (cx - ww / 2), dpr * (cy - hh / 2));
       ctx.globalAlpha = clamp01(e * 1.5); ctx.fillStyle = "#fff"; ctx.fill(SYMBOL);
@@ -408,12 +443,12 @@ export function createOpening(canvas, targets, opts = {}) {
   const sceneT = (e) => (INTRO ? POUR_AT + (e - INTRO) : e);
 
   function loop() {
-    const now = performance.now() / 1000, dt = Math.min(1 / 30, Math.max(0, now - last));
-    last = now;
-    if (landedAt == null && now - start < INTRO) { drawIntro(now - start); raf = requestAnimationFrame(loop); return; }
-    const t = sceneT(now - start); // after the slogan scene the pour starts at once
+    const now = clock(), raw = Math.max(0, now - last), dt = Math.min(1 / 30, raw);
+    last = now; el += Math.min(SPEED / 30, raw); // a frame later than 1/30 s moves the film on by 1/30 s only: it slows, never jumps
+    if (landedAt == null && el < INTRO) { drawIntro(el); raf = requestAnimationFrame(loop); return; }
+    const t = sceneT(el); // after the slogan scene the pour starts at once
     draw(t, dt);
-    if (INTRO && landedAt == null && now - start < INTRO + BURST) drawIntro(now - start, clamp01((now - start - INTRO) / BURST) || 0.001); // the line is shoved off over the pour
+    if (INTRO && landedAt == null && el < INTRO + BURST) drawIntro(el, clamp01((el - INTRO) / BURST) || 0.001); // the line is shoved off over the pour
     const home = t >= PULL_AT + PULL_S && out >= order.length && cards.every((c) => c.h >= 1);
     if (landedAt == null && (home || t > LAST)) { landedAt = t; opts.onLand?.(); }
     if (landedAt != null) {
@@ -425,7 +460,7 @@ export function createOpening(canvas, targets, opts = {}) {
   raf = requestAnimationFrame(loop);
 
   return {
-    skip() { if (landedAt == null) { const t = sceneT(performance.now() / 1000 - start); landedAt = t; opts.onLand?.(); } }, // straight to the map
+    skip() { if (landedAt == null) { const t = sceneT(clock() - start); landedAt = t; opts.onLand?.(); } }, // straight to the map
     stop() { cancelAnimationFrame(raf); },
   };
 }

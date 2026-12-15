@@ -17,7 +17,7 @@
 // When it opens it simply fades in. The opening film (app/Opening.js) plays before it and holds it
 // (s.holdIntro) until the film hands over.
 import { sizeOf } from "@/lib/graph/thumbs";
-import { step } from "@/lib/graph/layout";
+import { step, SETTLED } from "@/lib/graph/layout";
 import { MOVE, SPRITE, sprite as spriteOf } from "./motion";
 
 const HUB_R = 300;      // world units: how far the tags sit from the centre
@@ -80,7 +80,7 @@ export function layout(nodes, centre, moved = new Map()) {
   }
   for (const [n, p] of moved) { const o = sh.get(n); if (o) Object.assign(o, { x: p.x, y: p.z, pinned: true }); }
   const state = { nodes: [...sh.values()], heat: 1, dragged: null };
-  for (let k = 0; k < 420 && step(state, { spread: 400, hubGap: () => 150 }); k++);
+  for (let k = 0; k < 420 && step(state, SIM); k++);
   const info = new Map();
   let R = ring;
   for (const [n, o] of sh) {
@@ -89,8 +89,9 @@ export function layout(nodes, centre, moved = new Map()) {
     R = Math.max(R, Math.hypot(T.x, T.z));
     info.set(n, { T });
   }
-  return { info, centre, hubs, refs, R };
+  return { info, centre, hubs, refs, R, sim: { state, sh } }; // sim: kept, so a drag can pull the rest along
 }
+const SIM = { spread: 400, hubGap: () => 150 };
 
 // canvas: the map's canvas. s: the map state (nodes, mouse...). opts: { color(cssVar), tune(), picked(),
 // covered() -> {top, bottom}, onOpen(entry), onHub(hub), onEmpty() }.
@@ -260,6 +261,11 @@ export function createSpace(canvas, s, opts) {
       lastHubs = hubsKey;
     }
     if (!L || s.holdIntro) return; // the opening film is on top: laid out, waiting
+    // a drag warms the layout: what hangs on the dragged tag follows on its springs, then settles
+    if (L.sim.state.heat > SETTLED) {
+      step(L.sim.state, SIM); step(L.sim.state, SIM);
+      for (const [n, o] of L.sim.sh) { const I = L.info.get(n); if (I && n !== drag?.node) I.T = { x: o.x, y: I.T.y, z: o.y }; }
+    }
     if (!wasOn) { wasOn = true; wantPlay = true; }
     if (!fitted) { fit3d(); fitted = true; }
     if (wantPlay && (L.hubs.length || L.refs.length)) play();
@@ -270,7 +276,7 @@ export function createSpace(canvas, s, opts) {
     {
       const tn = opts.tune(), pk = opts.picked();
       const sig = `${w}x${h}@${dpr}|${tn.dot}|${tn.hover}|${tn.corner}|${tn.height}|${pk?.id ?? ""}|${s.mouse ? `${s.mouse.x},${s.mouse.y}` : "-"}|${flatWant}|${soloLv?.label ?? ""}|${v.yaw.toFixed(4)},${v.pitch.toFixed(4)},${v.zoom.toFixed(4)},${v.px.toFixed(1)},${v.pz.toFixed(1)}|${flatCam.zoom.toFixed(4)},${flatCam.x.toFixed(1)},${flatCam.y.toFixed(1)}`;
-      const busy = intro || flip || rise || drag || pinch || hoverAmt.size || born.size || Math.abs(v.vyaw) + Math.abs(v.vpitch) > 1e-5;
+      const busy = intro || flip || rise || drag || pinch || hoverAmt.size || born.size || L.sim.state.heat > SETTLED || Math.abs(v.vyaw) + Math.abs(v.vpitch) > 1e-5;
       if (sig !== lastSig || L !== lastL) { lastChange = now; lastSig = sig; lastL = L; }
       if (!busy && now - lastChange > 1500 && now - lastDraw < 250) return;
       lastDraw = now;
@@ -535,9 +541,10 @@ export function createSpace(canvas, s, opts) {
     wheel: (e) => {
       if (!on()) return;
       e.preventDefault(); touched();
-      // A trackpad: two fingers slide the map (2D and 3D), a pinch zooms. A mouse wheel zooms.
+      // 2D: scrolling always zooms (mouse wheel, smooth-scrolling mouse or two fingers; drag moves the map).
+      // 3D: a trackpad's two fingers slide the map, a pinch zooms; a mouse wheel zooms.
       const pinchZoom = e.ctrlKey, wheel = !e.ctrlKey && e.deltaX === 0 && (e.deltaMode === 1 || (Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY)));
-      if (!pinchZoom && !wheel) {
+      if (!pinchZoom && !wheel && !flatWant) {
         opts.onGesture?.("pan");
         if (flatWant && cam) { flatCam.x += e.deltaX / cam.s2; flatCam.y += e.deltaY / cam.s2; }
         else { const d = onDisc({ x: v.px, y: 0, z: v.pz })(-e.deltaX, -e.deltaY); v.px -= d.x; v.pz -= d.z; }
@@ -589,6 +596,8 @@ export function createSpace(canvas, s, opts) {
         I.T = { x: I.T.x + d.x, y: I.T.y, z: I.T.z + d.z };
         cur.set(drag.node, I.T);
         moved.set(drag.node, { x: I.T.x, z: I.T.z });
+        const o = L.sim.sh.get(drag.node); // held in the simulation where the mouse has it
+        if (o) { o.x = I.T.x; o.y = I.T.z; L.sim.state.dragged = o; L.sim.state.heat = Math.max(L.sim.state.heat, 0.3); }
       } else if (drag.mode === "pan") {
         if (flatWant && cam) { flatCam.x -= dx / cam.s2; flatCam.y -= dy / cam.s2; }
         else { const d = onDisc({ x: v.px, y: 0, z: v.pz })(dx, dy); v.px -= d.x; v.pz -= d.z; }
@@ -603,10 +612,11 @@ export function createSpace(canvas, s, opts) {
         if (drag && !drag.moved) { s.mouse = local(e); frame(); click(); s.mouse = null; }
       } else if (drag && !drag.moved && drag.button === 0) click();
       if (drag?.moved) opts.onGesture?.(drag.mode); // "move" | "pan" | "turn" (for the tour)
+      if (drag?.node && L?.sim.state.dragged) { L.sim.state.dragged.pinned = true; L.sim.state.dragged = null; } // dropped: it stays where it was put
       drag = null; touched();
     },
     pointerleave: (e) => { if (!on() || e.pointerType === "touch") return; s.mouse = null; },
-    pointercancel: (e) => { if (!on()) return; fingers.delete(e.pointerId); pinch = null; drag = null; },
+    pointercancel: (e) => { if (!on()) return; fingers.delete(e.pointerId); pinch = null; drag = null; if (L) L.sim.state.dragged = null; },
   };
   for (const [type, fn] of Object.entries(listeners)) canvas.addEventListener(type, fn, type === "wheel" ? { passive: false } : undefined);
   const detach = () => { for (const [type, fn] of Object.entries(listeners)) canvas.removeEventListener(type, fn); };
