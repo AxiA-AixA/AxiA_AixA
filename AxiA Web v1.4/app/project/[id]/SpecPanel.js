@@ -118,8 +118,8 @@ function SpecList({ title, hint, items, refs, votes, sharedKeys, fileToRef, setE
                   <button className="btn small" onClick={() => onRemovePoint(it.key)}>Remove</button>
                 ) : (
                   <span className="spec-evidence" title={`${it.count} of ${refs.length} references are tagged ${it.tag}`}>
-                    <span className="thumbs">
-                      {it.examples.map((f) => { const r = fileToRef.get(f); return r ? <img key={f} src={r.thumb} alt="" loading="lazy" /> : null; })}
+                    <span className="thumbs" data-zoom-group>
+                      {it.examples.map((f) => { const r = fileToRef.get(f); return r ? <img key={f} src={r.thumb} alt="" loading="lazy" data-zoom /> : null; })}
                     </span>
                     <span className="count">{it.count}/{refs.length}</span>
                   </span>

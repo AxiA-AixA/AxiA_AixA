@@ -34,7 +34,23 @@ export function readProjects() {
   }
 }
 
+// Once a day, before the first change, the file as it was is copied to data/backups/ (the last 14
+// days kept), so a mistake — a deleted project, a bad edit — can be undone by hand.
+function backup() {
+  try {
+    const dir = path.join(path.dirname(FILE), "backups"), d = new Date();
+    const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    const to = path.join(dir, `projects-${day}.json`);
+    if (fs.existsSync(to) || !fs.existsSync(FILE)) return;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.copyFileSync(FILE, to);
+    const old = fs.readdirSync(dir).filter((f) => /^projects-\d{4}-\d{2}-\d{2}\.json$/.test(f)).sort().slice(0, -14);
+    for (const f of old) fs.unlinkSync(path.join(dir, f));
+  } catch { /* a backup that can't be made never stops the save */ }
+}
+
 function write(list) {
+  backup();
   fs.mkdirSync(path.dirname(FILE), { recursive: true });
   const tmp = `${FILE}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(list, null, 2));

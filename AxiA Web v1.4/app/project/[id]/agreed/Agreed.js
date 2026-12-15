@@ -89,8 +89,8 @@ export default function Agreed({ id }) {
       </header>
 
       {keyRefs.length > 0 && (
-        <section className="agreed-refs" aria-label="Key references">
-          {keyRefs.map((r) => <img key={r.id} src={r.image} alt={r.title || ""} title={r.tags.filter((t) => agreedTags.has(t)).join(" · ")} />)}
+        <section className="agreed-refs" aria-label="Key references" data-zoom-group>
+          {keyRefs.map((r) => <img key={r.id} data-zoom src={r.image} alt={r.title || ""} title={r.tags.filter((t) => agreedTags.has(t)).join(" · ")} />)}
         </section>
       )}
 
