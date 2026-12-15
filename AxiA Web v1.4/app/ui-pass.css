@@ -1,0 +1,93 @@
+/* UI pass (Dec 2026): pictures shown whole, in their own proportions; a full-size view; clearer
+   steps; one primary action per screen; nothing under 12px. Loaded last, so it wins. */
+
+/* Full-size view (shared/Lightbox.js) */
+img[data-zoom] { cursor: zoom-in; }
+.lightbox { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 56px 72px; background: rgba(0, 0, 0, 0.9); cursor: zoom-out; animation: lb-in 0.18s ease-out; }
+@keyframes lb-in { from { opacity: 0; } }
+.lightbox img { max-width: 100%; max-height: calc(100vh - 112px); object-fit: contain; border-radius: 8px; cursor: default; box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5); }
+.lb-nav, .lb-close { position: fixed; display: grid; place-items: center; width: 44px; height: 44px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.12); color: #fff; font-size: 20px; cursor: pointer; }
+.lb-nav:hover, .lb-close:hover { background: rgba(255, 255, 255, 0.22); }
+.lb-nav.prev { left: 16px; top: calc(50% - 22px); }
+.lb-nav.next { right: 16px; top: calc(50% - 22px); }
+.lb-close { top: 16px; right: 16px; }
+.lb-count { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); color: #c7c7cc; font-size: 13px; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .lightbox { padding: 64px 12px; } .lb-nav { top: auto; bottom: 12px; } }
+
+/* Grids: each picture in its own proportions (columns, like a pin board), never cropped */
+.lib-grid { display: block; columns: 200px; column-gap: 14px; }
+.lib-card { break-inside: avoid; margin-bottom: 18px; }
+.lib-img { aspect-ratio: auto; min-height: 60px; }
+.lib-img img { height: auto; }
+@media (max-width: 600px) { .lib-grid { columns: 2; column-gap: 10px; } }
+.ref-grid { display: block; columns: 120px; column-gap: 6px; }
+.ref-grid li { aspect-ratio: auto; break-inside: avoid; margin-bottom: 6px; min-height: 60px; }
+.ref-grid img { height: auto; }
+.picker-grid { display: block; columns: 130px; column-gap: 6px; }
+.picker-grid li { break-inside: avoid; margin-bottom: 6px; }
+.picker-grid button { aspect-ratio: auto; min-height: 60px; }
+.picker-grid img { height: auto; }
+/* Fixed cells (evidence, brief examples, agreed brief): the whole picture, on grey */
+.thumbs { gap: 4px; }
+.thumbs img { width: 44px; height: 44px; object-fit: contain; background: var(--grey); }
+.brief-thumbs img, .agreed-refs img { object-fit: contain; background: var(--grey); }
+
+/* The picker sits above the header, so its Done button is never cut off */
+.picker-backdrop { z-index: 60; }
+
+/* Steps: a progress bar of four parts — done green, current white — instead of four grey boxes */
+.stepper { gap: 12px; }
+.stepper li { border-top: 3px solid var(--grey); padding-top: 10px; transition: border-color 0.2s; }
+.stepper li.done { border-color: #7fd1a0; }
+.stepper li.current { border-color: var(--black); }
+.stepper a, .stepper .current a { padding: 0; background: none; border-radius: 0; box-shadow: none; }
+.stepper a[href]:hover { background: none; }
+.stepper a[href]:hover b { text-decoration: underline; text-underline-offset: 3px; }
+.stepper b { font-size: 14px; }
+.stepper .current b { font-weight: 700; }
+
+/* On a phone the send bar sits after the last point, not over the answer buttons */
+@media (max-width: 600px) { .brief-send { position: static; } }
+
+/* ---------- Lines and grid (dark) ----------
+   Less "generated" look: no frosted glass, no capsules, no soft glowing boxes. Areas are divided by
+   hairlines and alignment; corners are nearly square; type does the hierarchy. */
+:root {
+  --r: 3px;
+  --line: rgba(255, 255, 255, 0.13);
+  --glass: #0e0e10;            /* panels are solid now (no blur behind them) */
+  --glass-solid: #121214;
+  --glass-blur: none;
+  --glass-edge: inset 0 0 0 1px rgba(255, 255, 255, 0.13);
+  --fill: transparent;
+  --fill-strong: rgba(255, 255, 255, 0.08);
+  --hi: rgba(255, 255, 255, 0.05);
+  --hi-strong: rgba(255, 255, 255, 0.12);
+}
+* { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+.glass, .inspector, .dock-bar, .picker, .toast, .pop, .suggest { border-radius: var(--r); }
+.inspector { box-shadow: var(--glass-edge); }
+.btn, .btn.primary, .btn.small { border-radius: var(--r); }
+.chip { border-radius: var(--r); background: transparent; box-shadow: inset 0 0 0 1px var(--line); }
+.chip:hover { background: var(--hi); }
+.chip.on { box-shadow: none; }
+.segmented { padding: 0; border-radius: var(--r); background: none; box-shadow: inset 0 0 0 1px var(--line); overflow: hidden; }
+.segmented button { border-radius: 0; }
+.segmented button + button { box-shadow: inset 1px 0 0 var(--line); }
+.segmented button[aria-pressed="true"] { background: var(--black); color: var(--white); }
+.view-switch, .view-switch::before, .head-tabs, .head-tabs a, .pill, .analysis-label { border-radius: var(--r); }
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]), textarea, select { border-radius: var(--r); }
+/* pictures: square-cornered, no zoom-on-hover */
+.lib-img, .ref-grid li, .picker-grid button, .thumbs img, .brief-thumbs img, .agreed-refs img, .cover, .project-card { border-radius: 2px; }
+.lib-img:hover img { transform: none; }
+/* type: titles carry the hierarchy */
+h1 { font-size: 28px; line-height: 1.1; letter-spacing: -0.02em; }
+h2 { font-size: 17px; letter-spacing: -0.01em; }
+.title-input { font-size: 30px; letter-spacing: -0.02em; }
+.eyebrow { letter-spacing: 0.02em; text-transform: none; }
+
+/* Pictures: hold their place in their own proportions (width/height attributes) and never show a
+   broken-image icon */
+.detail img { height: auto; }
+img.img-broken { opacity: 0; }
+.lib-img:has(img.img-broken), .ref-grid li:has(img.img-broken), .picker-grid button:has(img.img-broken) { min-height: 120px; background: var(--grey); }

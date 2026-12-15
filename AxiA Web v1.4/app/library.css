@@ -16,13 +16,13 @@
 .lib-card:hover .lib-check, .lib-card.picked .lib-check, .lib-check:focus-within { opacity: 1; }
 .lib-check input { margin: 0; width: 15px; height: 15px; accent-color: #fff; }
 .lib-tags { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.lib-tags .chip { font-size: 11px; padding: 2px 8px; }
+.lib-tags .chip { font-size: 13px; padding: 2px 8px; }
 .lib-tags .chip.ai { background: transparent; border: 1px solid var(--edge); color: var(--muted); }
 .lib-tags .chip.mine { background: var(--black); color: var(--white); display: inline-flex; gap: 4px; align-items: center; }
 .lib-tags .chip.mine .chip-x { border: 0; background: none; color: inherit; padding: 0; cursor: pointer; opacity: 0.7; }
 .lib-tags .chip.add { border: 1px dashed var(--edge); background: transparent; }
-.lib-tags .more-tags { font-size: 11px; }
-.tag-add input { font-size: 12px; padding: 3px 8px; width: 130px; }
+.lib-tags .more-tags { font-size: 13px; }
+.tag-add input { font-size: 13px; padding: 3px 8px; width: 130px; }
 .grid-empty { padding: 32px 0; }
 .btn.more { justify-self: center; margin-top: 8px; }
 @media (max-width: 640px) {
@@ -45,7 +45,7 @@
 .rating-scale { display: inline-flex; align-items: center; gap: 4px; }
 .rating-scale button { width: 34px; height: 34px; border-radius: 8px; border: 1px solid var(--edge); background: transparent; color: inherit; cursor: pointer; }
 .rating-scale button[aria-pressed="true"] { background: var(--black); color: var(--white); border-color: var(--black); }
-.rating-scale .muted { font-size: 11px; padding: 0 4px; }
+.rating-scale .muted { font-size: 13px; padding: 0 4px; }
 .feedback-block { padding: 18px 20px; border-radius: 14px; display: grid; gap: 14px; }
 .feedback-block .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .feedback-block h2 { margin: 0; font-size: 18px; }
@@ -53,9 +53,9 @@
 .averages { display: flex; gap: 24px; flex-wrap: wrap; }
 .averages div { display: grid; }
 .averages b { font-size: 28px; font-weight: 500; }
-.averages span { font-size: 12px; color: var(--muted); }
+.averages span { font-size: 13px; color: var(--muted); }
 .table-wrap { overflow: auto; }
-.table-wrap table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.table-wrap table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table-wrap th, .table-wrap td { text-align: left; vertical-align: top; padding: 6px 8px; border-bottom: 1px solid var(--edge); }
 .table-wrap th { color: var(--muted); font-weight: 500; white-space: nowrap; }
 .client-feedback { display: grid; gap: 12px; padding: 16px; border-radius: 12px; margin-top: 12px; }

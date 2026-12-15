@@ -79,8 +79,8 @@ export default function Brief({ token }) {
                   </div>
                 </div>
                 {it.examples.length > 0 && (
-                  <div className="brief-thumbs">
-                    {it.examples.map((f) => <img key={f} src={imgUrl(f, { thumb: true })} alt="" loading="lazy" />)}
+                  <div className="brief-thumbs" data-zoom-group>
+                    {it.examples.map((f) => <img key={f} src={imgUrl(f, { thumb: true })} alt="" loading="lazy" data-zoom />)}
                   </div>
                 )}
                 <div className="votes segmented" role="group" aria-label={`Your answer for ${it.tag}`}>
@@ -181,7 +181,7 @@ function ClientRefs({ token, refs, onChange }) {
       onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files.length) addFiles(e.dataTransfer.files); }}>
       <h3 id="client-refs-h">Add your own references <span className="muted">optional</span></h3>
       <p className="muted">Images that show what you mean. Only your designer sees them, with this project.</p>
-      <form onSubmit={addLink} className="client-refs-add">
+      <form onSubmit={addLink} className="client-refs-add link-row">
         <input value={link} onChange={(e) => setLink(e.target.value)} placeholder="Paste an image, Pinterest or Instagram link" aria-label="Reference link" />
         <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="What you like about it (optional)" aria-label="Note" />
         <button className="btn primary" disabled={!link.trim() || busy > 0}>Add</button>
