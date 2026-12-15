@@ -6,7 +6,7 @@ import { ENOUGH } from "@/lib/status";
 export const isAnalysing = (r) => r.status === "queued" || r.status === "retry";
 
 // Step 1: the project's references, and every way to add more.
-export default function RefsPanel({ refs, online, adder, link, setLink, linkInput, onPick, onRemove, onRetry }) {
+export default function RefsPanel({ refs, online, adder, link, setLink, linkInput, onPick, onRemove, onRetry, onRetryMany }) {
   const busy = refs.filter(isAnalysing).length;
   const unread = refs.filter((r) => r.status === "failed" || r.status === "new").length;
   const fileInput = useRef(null);
@@ -23,6 +23,15 @@ export default function RefsPanel({ refs, online, adder, link, setLink, linkInpu
         <h2>References <span className="muted">{refs.length}</span></h2>
         <span className="muted">{status}</span>
       </div>
+      {refs.length > 0 && online && (
+        <div className="reanalyse">
+          {unread > 0 && <button className="btn" onClick={() => onRetryMany(refs.filter((r) => r.status === "failed" || r.status === "new").map((r) => r.id))}>Analyse {unread} not analysed</button>}
+          <button className="btn quiet" disabled={busy > 0} title="Read every reference in this project again with the current AI model"
+            onClick={() => confirm(`Analyse all ${refs.length} references in this project again? Their AI tags are replaced; tags you added by hand stay.`) && onRetryMany(refs.map((r) => r.id), true)}>
+            Re-analyse all
+          </button>
+        </div>
+      )}
 
       <div className="add-bar glass">
         <form onSubmit={submitLink}>

@@ -2,7 +2,7 @@
 // Used by the project page (header) and the project list (cards). Pure.
 
 export const ENOUGH = 5; // references before a spec means much
-export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n, word, many = `${word}s`) => `${n} ${n === 1 ? word : many}`;
 
 // The client's answers to the shared points: { agree, unsure, disagree, answered, total }.
 export function tallyVotes(sharedKeys, votes) {

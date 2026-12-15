@@ -36,7 +36,7 @@ export function useProject(id) {
     if (!shared) return;
     const t = setInterval(() => {
       fetch(`/api/projects/${id}`).then((r) => r.json())
-        .then((d) => setProject((cur) => ({ ...cur, responses: d.responses, shared: d.shared }))).catch(() => {});
+        .then((d) => setProject((cur) => ({ ...cur, responses: d.responses, shared: d.shared, opens: d.opens, clientRefs: d.clientRefs }))).catch(() => {});
     }, ANSWERS_POLL_MS);
     return () => clearInterval(t);
   }, [id, shared]);

@@ -14,6 +14,8 @@ export async function GET() {
       open: votes.filter((v) => v.vote && v.vote !== "agree").length,
       answered: votes.filter((v) => v.vote).length,
       cover: p.refs.slice(0, 4),
+      opens: p.opens?.count ?? 0, people: p.opens?.visitors?.length ?? 0, responses: p.responses.length, // client link: opened vs answered
+      clientRefs: p.clientRefs?.length ?? 0,
     };
   }));
 }

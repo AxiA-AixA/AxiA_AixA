@@ -5,7 +5,10 @@ export const dynamic = "force-dynamic";
 // The client's side. GET -> the shared brief (nothing else from the project).
 // POST { name, items: { [key]: { vote, comment } } } -> saved; the designer sees it on the project page.
 function view(p) {
-  return { name: p.name, client: p.client, word: p.word, at: p.shared.at, items: p.shared.items };
+  return {
+    name: p.name, client: p.client, word: p.word, at: p.shared.at, items: p.shared.items,
+    clientRefs: (p.clientRefs ?? []).map(({ file, note, at }) => ({ file, note, at })), // the client's own images
+  };
 }
 
 export async function GET(_req, { params }) {

@@ -13,7 +13,7 @@ import { useRouter } from "next/navigation";
 import { buildSpec, checkWords, clientWords, latestVotes, summarise } from "@/lib/spec";
 import { changedSinceShare, nextAction, projectSteps, tallyVotes } from "@/lib/status";
 import { usePolling, useProject } from "./useProject";
-import { useAddReferences } from "../../shared/useAddReferences";
+import { ImportNotice, useAddReferences } from "../../shared/useAddReferences";
 import RefsPanel, { isAnalysing } from "./RefsPanel";
 import SpecPanel from "./SpecPanel";
 import ClientPanel from "./ClientPanel";
@@ -85,9 +85,17 @@ export default function Project({ id }) {
     });
   }
   const toggleRef = (rid) => (p.refs.includes(rid) ? removeRef(rid) : save({ refs: [...p.refs, rid] }));
-  async function retry(rid) {
-    await fetch("/api/retag", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids: [rid] }) });
+  async function retryMany(ids, all = false) {
+    if (!ids.length) return;
+    await fetch("/api/retag", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ids, all }) });
+    dispatchEvent(new Event("axia-analysing")); // the progress bar at the top shows it at once
     await reloadLib();
+  }
+  const retry = (rid) => retryMany([rid]);
+  async function removeClientRef(file) {
+    if (!confirm("Remove this reference your client added?")) return;
+    const d = await fetch(`/api/brief/${p.shared.token}/refs?file=${encodeURIComponent(file)}`, { method: "DELETE" }).then((r) => r.json()).catch(() => null);
+    if (d?.clientRefs) setProject((cur) => ({ ...cur, clientRefs: d.clientRefs }));
   }
   const addPoint = (text) => save({ custom: [...p.custom, { key: `custom-${Date.now().toString(36)}`, text }] });
   const removePoint = (key) => save({ custom: p.custom.filter((c) => c.key !== key) });
@@ -149,12 +157,13 @@ export default function Project({ id }) {
 
       <div className="project-cols">
         <RefsPanel refs={allRefs} online={lib.online} adder={adder} link={link} setLink={setLink} linkInput={linkInput}
-          onPick={() => setPicking(true)} onRemove={removeRef} onRetry={retry} />
+          onPick={() => setPicking(true)} onRemove={removeRef} onRetry={retry} onRetryMany={retryMany} />
         <div className="spec-col">
           <SpecPanel project={p} spec={spec} refs={refs} busy={busy} words={words} summary={summarise(spec)}
             votes={votes} sharedKeys={sharedKeys} fileToRef={fileToRef} setEdit={setEdit} onAddPoint={addPoint} onRemovePoint={removePoint} />
           <ClientPanel id={id} shared={p.shared} link={briefLink} kept={kept.length} tally={tally} changed={changed} copied={copied}
-            canShare={kept.length > 0 && lib.online && !busy} busy={busy} message={shareMsg} onShare={share} onCopy={copy} />
+            canShare={kept.length > 0 && lib.online && !busy} busy={busy} message={shareMsg} onShare={share} onCopy={copy}
+            opens={p.opens} responses={p.responses} clientRefs={p.clientRefs ?? []} onRemoveClientRef={removeClientRef} />
         </div>
       </div>
 
@@ -166,6 +175,7 @@ export default function Project({ id }) {
         </div>
       )}
       {picking && <Picker items={lib.items} chosen={p.refs} projectRefs={refs} onToggle={toggleRef} onClose={() => setPicking(false)} />}
+      <ImportNotice notice={adder.notice} />
     </section>
   );
 }

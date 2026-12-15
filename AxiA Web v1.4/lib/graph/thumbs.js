@@ -31,8 +31,10 @@ function tryNext(job, i) {
   img.decoding = "async";
   img.onerror = () => tryNext(job, i + 1); // e.g. an older analyser without /thumb: use the original
   img.onload = () => {
-    const w = img.naturalWidth, h = img.naturalHeight, side = Math.min(w, h), size = Math.min(SIZE, side);
-    createImageBitmap(img, (w - side) / 2, (h - side) / 2, side, side, { resizeWidth: size, resizeHeight: size, resizeQuality: "medium" })
+    // Keep the whole image at its own proportions (the map crops the centre square where it needs one).
+    const w = img.naturalWidth, h = img.naturalHeight, f = Math.min(1, SIZE / Math.max(w, h));
+    job.node.aspect = w / h;
+    createImageBitmap(img, { resizeWidth: Math.max(1, Math.round(w * f)), resizeHeight: Math.max(1, Math.round(h * f)), resizeQuality: "medium" })
       .then(finish, () => finish(img)); // no resize support: keep the image itself
   };
   img.src = job.srcs[i];
