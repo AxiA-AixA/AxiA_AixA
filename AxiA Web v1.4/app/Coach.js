@@ -12,8 +12,8 @@ const KEY = "axia-tour-done";
 const STEPS = [
   { key: "open", title: "Open a reference", text: "Click any image on the map to see it up close.", mouse: "left" },
   { key: "move", title: "Move an image", text: "Drag an image to put it where you want it.", mouse: "left-drag" },
-  { key: "pan", title: "Move the map", text: "Right-drag, or drag an empty spot, to slide the whole map.", mouse: "right-drag" },
-  { key: "turn", title: "Turn it in 3D", text: "Hold the middle button (or Shift) and drag to turn the map.", mouse: "middle-drag", only3d: true },
+  { key: "pan", title: "Move the map", text: "Right-drag to slide the whole map.", mouse: "right-drag" },
+  { key: "turn", title: "Turn it in 3D", text: "Drag an empty spot to turn the map.", mouse: "left-drag", only3d: true },
   { key: "zoom", title: "Zoom in and out", text: "Scroll to zoom. Double-click to put the view back.", mouse: "wheel" },
 ];
 

@@ -5,7 +5,9 @@ export const AXIA = "http://127.0.0.1:8770";
 // Designer pages run on the same computer as the analyser, so they load images from it directly
 // (fast). A shared brief can be opened elsewhere, so it goes through /api/img instead.
 // `thumb` is a small copy (400 px) for grids and the map; `image` is the original.
-const direct = (kind, file) => `http://localhost:8770/${kind}/${encodeURIComponent(file)}`;
+// Through this site (same origin) rather than straight from localhost:8770: some browsers block a
+// page from loading another local port, which left every picture blank.
+const direct = (kind, file) => `/api/img/${encodeURIComponent(file)}${kind === "thumb" ? "?thumb=1" : ""}`;
 export const directImg = (file) => direct("img", file);
 export const directThumb = (file) => direct("thumb", file);
 export const imgUrl = (file, { thumb = false } = {}) => `/api/img/${encodeURIComponent(file)}${thumb ? "?thumb=1" : ""}`;
@@ -23,7 +25,8 @@ export async function readLibrary() {
 
 function toEntry(i) {
   return {
-    id: i.id, file: i.file, url: i.page_url || null, title: i.title, image: directImg(i.file), thumb: directThumb(i.file), added: i.added,
+    id: i.id, file: i.file, url: i.page_url || null, title: i.title, image: directImg(i.file), thumb: directThumb(i.file), large: `${directThumb(i.file)}&w=1200`, added: i.added,
+    w: i.w ?? null, h: i.h ?? null,                    // the picture's own size (lets a page hold its place in its proportions)
     pages: i.pages ?? [], imageUrl: i.image_url ?? "",
     fields: i.fields?.length ? i.fields : i.field ? [i.field] : [], group_name: i.group_name, status: i.status, error: i.error ?? null,
     tags: [...new Set([...(i.user_tags ?? []), ...(i.tags ?? [])])], colors: i.colors ?? [],

@@ -14,7 +14,7 @@ import { createOpening } from "./graph/opening";
 
 const WAIT_MS = 1200;   // how long to wait for the map and its images before it starts anyway
 
-export default function Opening({ targets, onLand, onEnd }) {
+export default function Opening({ targets, onLand, onEnd, full = false }) {
   const canvasRef = useRef(null), ctl = useRef(null), skipped = useRef(false);
   // Skip before the film has started (still loading images): go straight to the map.
   const skip = () => { if (ctl.current) ctl.current.skip(); else if (!skipped.current) { skipped.current = true; onLand(); onEnd(); } };
@@ -36,11 +36,15 @@ export default function Opening({ targets, onLand, onEnd }) {
         await new Promise((r) => setTimeout(r, 80));
       }
       T = targets();
+      // decode the photos before the first frame, so no frame of the film stops to decode one
+      const imgs = (T ?? []).map((o) => o.n?.img).filter(Boolean);
+      await Promise.race([Promise.all(imgs.map((i) => (i.decode ? i.decode().catch(() => {}) : null))), new Promise((r) => setTimeout(r, 600))]);
       if (gone || skipped.current) return;
       if (!T || !T.some((o) => o.kind === "ref")) { onLand(); onEnd(); return; }
       const css = getComputedStyle(document.documentElement);
       ctl.current = createOpening(canvas, T, {
         bg: getComputedStyle(document.body).backgroundColor || "#000", grey: css.getPropertyValue("--grey").trim() || "#1c1c1f", onLand, onEnd,
+        full, font: getComputedStyle(document.body).fontFamily,
       });
     })();
     const onKey = (e) => { if (e.key === "Escape" || e.key === " ") { e.preventDefault(); skip(); } };

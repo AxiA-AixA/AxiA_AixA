@@ -53,10 +53,10 @@ export default function RefsPanel({ refs, online, adder, link, setLink, linkInpu
           <p className="muted">Drop the images from their brief, paste links to their Pinterest pins, or pick from what you’ve saved. AxiA reads each image with the same fixed tags, then writes the spec.</p>
         </div>
       ) : (
-        <ul className="ref-grid">
+        <ul className="ref-grid" data-zoom-group>
           {refs.map((r) => (
             <li key={r.id} className={isAnalysing(r) ? "analysing" : r.status === "failed" ? "failed" : ""} title={r.tags.join(" · ")}>
-              <img src={r.thumb} alt={r.title || ""} loading="lazy" />
+              <img src={r.thumb} alt={r.title || ""} loading="lazy" data-zoom data-full={r.image} width={r.w ?? undefined} height={r.h ?? undefined} />
               {isAnalysing(r) && <span className="ref-state">Analysing…</span>}
               {(r.status === "failed" || r.status === "new") && (
                 <button className="ref-state retry" onClick={() => onRetry(r.id)} title={r.error ?? "Not analysed yet"}>

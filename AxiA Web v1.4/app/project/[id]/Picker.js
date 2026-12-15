@@ -29,6 +29,7 @@ export default function Picker({ items, chosen, projectRefs = [], onToggle, onCl
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = items.filter((i) => {
+      if (i.id === "95fc3d268585a41a" || i.title === "AxiA symbol") return false; // the map's own symbol isn't a reference to pick
       if (onlyChosen && !picked.has(i.id)) return false;
       const terms = [...i.tags, ...i.colors, ...i.fields].map((t) => t.toLowerCase());
       if (!tags.every((t) => terms.includes(t.toLowerCase()))) return false;
@@ -79,7 +80,7 @@ export default function Picker({ items, chosen, projectRefs = [], onToggle, onCl
           {filtered.slice(0, shown).map((i) => (
             <li key={i.id}>
               <button className={picked.has(i.id) ? "on" : ""} onClick={() => onToggle(i.id)} aria-pressed={picked.has(i.id)} title={i.tags.slice(0, 6).join(" · ")}>
-                <img src={i.thumb} alt={i.title || ""} loading="lazy" />
+                <img src={i.thumb} alt={i.title || ""} loading="lazy" width={i.w ?? undefined} height={i.h ?? undefined} />
                 {picked.has(i.id) && <span className="check" aria-hidden="true">✓</span>}
               </button>
             </li>

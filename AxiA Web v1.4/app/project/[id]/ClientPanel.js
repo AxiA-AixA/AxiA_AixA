@@ -40,7 +40,7 @@ export default function ClientPanel({ id, shared, link, kept, tally, changed, co
       ) : (
         <>
           <p className="muted">{kept ? `Share the ${plural(kept, "point")} you kept as a link.` : "When the spec has points, share it as a link."} Your client answers each one, and you get an <b>agreed brief</b>: one page with the agreed look, the open questions and their sign-off, ready to attach to your proposal.</p>
-          <button className="btn primary" onClick={onShare} disabled={!canShare}>{busy ? "Wait for analysis to finish" : "Share with client"}</button>
+          <button className="btn" onClick={onShare} disabled={!canShare}>{busy ? "Wait for analysis to finish" : "Share with client"}</button>
         </>
       )}
       {message && <p className="muted" role="status">{message}</p>}
