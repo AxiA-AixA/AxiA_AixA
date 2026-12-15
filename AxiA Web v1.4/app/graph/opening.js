@@ -16,31 +16,38 @@
 // so they shove without shaking. As each card slows it homes in on its exact place and shrinks to
 // the map's size (eased like Lovelace's: 1 − e^(−dt/130 ms)).
 //
-// createOpening(canvas, targets, { bg, grey, onLand, onEnd }) -> { skip(), stop() }
+// createOpening(canvas, targets, { bg, grey, font, full, onLand, onEnd }) -> { skip(), stop() }
+// full: first visit — before the pour, the slogan scene (see drawIntro); otherwise straight to the pour.
 //   targets: from the map (window px): [{ n (node, n.img), kind: "ref" | "hub" | "centre", x, y, size, corner, alpha }]
 
 const LOGO_IN = 0.3;          // s: the symbol appears
 const POUR_AT = 0.28;         // s: the shower starts
-const POUR_S = 0.9;           // s: how long it pours — a burst, then it keeps streaming out as it spreads
+const POUR_S = 1.8;           // s: how long it pours: a burst that slows to a trickle (the film: 14 → 340 files in ~0.5 s, then still)
 const PLANE = 2.4;            // the cards lie on a tilted plane, as in the film: the near edge this many disc-radii from the lens (smaller: stronger perspective)
 const FORESHORTEN = 0.78;     // and the plane, seen at an angle, is squashed this much top to bottom
 const TAU = 0.12;             // s: braking time constant (the film's, as in the generator)
 const ORBIT = 90;            // px: how far the camera drifts sideways at the start (near cards shift more than far ones)
 const LINE_REF = 0.07, LINE_CENTRE = 0.12; // the map's line strengths (2D)
-const PACK = 0.82;            // spacing of the pile, in card sizes (a sunflower spiral: even, no gaps, no overlaps)
+const PACK = 1.3;             // spacing of the pile, in card sizes: a sunflower spiral, cards never touch (≤ 1.1 would still be clear)
 const HOME_AFTER = 0.35;       // s after leaving: starts drifting to its place on the map
 const HOME_S = 1.6;           // s: drifting fully in
-const ZOOM_IN = 5.2;            // the camera starts this close in…
-const PULL_AT = 0.38, PULL_S = 2.15; // …and pulls back to the map's own size from PULL_AT over PULL_S (s)
+const ZOOM_IN = 1.8;            // the camera starts this close in…
+// The map's own 2D ⇄ 3D move sets every timing below: the curve MOVE (0.6, 0, 0.1, 1), 0.76 s, and the
+// outside setting off up to 0.18 s after the middle.
+const MOVE_S = 0.76, MOVE_LAG = 0.18;
+const PULL_AT = POUR_AT + POUR_S + 0.3, PULL_S = MOVE_S + MOVE_LAG; // …and pulls back to the map's own size, with the cards going home
 const FADE_S = 0.35;          // s: the overlay fades once the map has taken over
 const LAST = PULL_AT + PULL_S + 0.8; // s: hand over by then at the latest
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
+const lerp = (a, b, t) => a + (b - a) * t;
 const easeOutCubic = (v) => 1 - (1 - v) ** 3;
 const easeInOutCubic = (v) => (v < 0.5 ? 4 * v * v * v : 1 - (-2 * v + 2) ** 3 / 2);
 const easeInOutQuint = (v) => (v < 0.5 ? 16 * v ** 5 : 1 - (-2 * v + 2) ** 5 / 2); // a slower start and a softer stop
 const zoomAt = (t) => ZOOM_IN + (1 - ZOOM_IN) * easeInOutQuint(clamp01((t - PULL_AT) / PULL_S)); // the camera pulling back
 const SYMBOL_D = "M1000,19.7V5c0-3.6-3.7-6-7-4.6l-484.8,217.3c-5.2,2.3-11.2,2.3-16.4,0L7,.4C3.7-1,0,1.4,0,5v49.6C0,59.7,2,64.7,5.5,68.4l253.1,265.1c4.4,4.6,3.4,12.1-2,15.4L4.7,504.5C1.8,506.3,0,509.6,0,513v14.7c0,3.6,3.7,6,7,4.6l484.8-217.3c5.2-2.3,11.2-2.3,16.4,0l484.8,217.3c3.3,1.5,7-.9,7-4.6v-49.6c0-5.1-2-10.1-5.5-13.8l-253.1-265.1c-4.4-4.6-3.4-12.1,2-15.4L995.3,28.2c2.9-1.8,4.7-5,4.7-8.5Z";
+
+import { MOVE, SPRITE, SPRITE_L, bezier, sprite as spriteOf, prewarm } from "./motion";
 
 export function createOpening(canvas, targets, opts = {}) {
   const ctx = canvas.getContext("2d");
@@ -58,76 +65,164 @@ export function createOpening(canvas, targets, opts = {}) {
   // place (tx, ty). On screen it is at centre + position × zoom × perspective, where the perspective
   // (d) eases to 1 as the camera pulls back. Free flight is the generator's shower; knocks are
   // worked out on screen, so what you see never overlaps.
-  const cam = (t) => { const e = easeInOutCubic(clamp01((t - PULL_AT) / PULL_S)); return { Z: ZOOM_IN + (1 - ZOOM_IN) * e, k: 1 - e }; };
+  // the pull-back uses the interface's move curve: a slow start, a long soft landing
+  // The zoom runs in log space, so it shrinks at an even pace to the eye (linear zoom rushes the middle
+  // and crawls at the end), on a gentle version of the move curve.
+  const PULL = MOVE;
+  const cam = (t) => { const e = PULL(clamp01((t - PULL_AT) / PULL_S)); return { Z: Math.pow(ZOOM_IN, 1 - e), k: 1 - e }; };
 
-  // The pour, as in the film. Cards leave the symbol one after another at an even rate, each a
-  // golden angle round from the last, and the pile grows as a sunflower spiral: the newest card at
-  // the middle, every earlier one pushed one step further out (radius ∝ √(cards after it)). So the
-  // whole pile is shoved outward, evenly and without gaps or overlaps, by each card that arrives.
-  // Each card eases to its place in the pile with the film's braking (0.12 s), then drifts to its
-  // place on the map while the camera pulls back and the plane flattens out.
-  const N = refs.length, size0 = refs.reduce((a, o) => a + o.size, 0) / Math.max(1, N) || 16;
-  const step0 = size0 * PACK, Rend = step0 * Math.sqrt(N) || 1; // spiral step and final radius (map units)
-  const spiral = (k, n) => { const r = step0 * Math.sqrt(Math.max(0, n - k - 0.5)), a = k * 2.39996; return { x: r * Math.cos(a), y: r * Math.sin(a) }; };
-  // which card goes where: each slot (by its place in the finished pile) takes the reference whose
-  // map place is nearest the same spot of the map, so the drift to the map is short
+  // The pour, as in the film. Cards come out of the symbol one after another at an even rate, each a
+  // golden angle round from the last, and lie in a sunflower spiral: the newest at the middle, every
+  // earlier one pushed out as the next arrives (radius ∝ √(cards after it)). The count runs on
+  // smoothly, so the whole pile flows outward continuously — fast near the middle, slowing as it
+  // spreads, like the film's braking — and no two cards ever overlap: a new card grows out of the
+  // middle into the room the others have just made. Then they all drift to their places on the map
+  // together while the camera pulls back and the plane flattens out.
+  const N = refs.length, sizeMax = Math.max(1, ...refs.map((o) => o.size));
+  // the pile ends as wide as the map itself, so when the camera is back the cards only shuffle into
+  // place — they never shrink past the map and spread out again (and never closer than PACK card sizes)
+  const rMap0 = Math.max(1, ...refs.map((o) => Math.hypot(o.x - cx, o.y - cy)));
+  const step0 = Math.max(sizeMax * PACK, (rMap0 * 0.92) / Math.sqrt(Math.max(1, N))), Rend = step0 * Math.sqrt(N) || 1; // spiral step and final radius (map units)
+  // in the pile the cards are shown bigger than on the map, filling the spiral as densely as the film
+  // (a card's width = 0.72 of the step; still clear of its neighbours), and shrink to map size as they settle
+  // the pile is as wide as that part of the map (so nothing shrinks past it and spreads out again);
+  // its cards are shown big enough that the gap between neighbours (≈1.9 steps apart) is a thin, even line
+  const FILL = Math.max(1, Math.min(6, (step0 * 1.2) / sizeMax));
+  // The pour, re-measured from the Legora film (blob tracking, 1.36–1.9 s): files come out of one
+  // point and the field fills in ~0.5 s; between frames a file moves about the same distance whatever
+  // its distance from the source — so it is not a disc growing from the middle (inner ones fast, outer
+  // ones slow) but files pushed outward in lines: each newcomer comes in right at the source and
+  // shoves the whole line ahead of it one place out. Here: lines (rays) leave the AxiA symbol all
+  // round; every new card appears right beside the symbol at the foot of its ray, and as it grows into
+  // its place it pushes every card further out on that ray exactly one place — the gap it opens is
+  // exactly its own size, so cards never overlap and you see each shove travel down the line.
+  // Successive cards go to rays far apart (golden order), so the shoves ripple all round the symbol.
+  // Only the cards nearest the centre pour (the film's field is a few hundred files; a thousand would
+  // have to fly); the rest of the map comes up in place round them as the camera pulls back.
+  const M = Math.min(N, 100);
+  const symMap0 = ((46 * 1000) / 532.7 / 2 + 6) / ZOOM_IN;             // the symbol's half-width in the pile (map units)
+  const STEP = step0;                   // the sunflower step: each card gets π·STEP² of room, neighbours ≈1.9·STEP apart
+  const CORE = 1.6;                                                     // places' worth of room round the symbol: a new card comes in right there
+  const PUSH = MOVE, PUSH_D = MOVE_S;                                   // a shove: the map's move — slow start, long soft landing
+  const flowP = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : (1 - Math.exp(-u / 0.42)) / (1 - Math.exp(-1 / 0.42)));
+  const bornAt = []; for (let j = 0; j < M; j++) { const y = (j + 0.5) / M; bornAt.push(POUR_AT + POUR_S * -0.42 * Math.log(1 - y * (1 - Math.exp(-1 / 0.42)))); }
+  // Evenly, as a sunflower: card k sits at the golden angle k·137.5° and at the radius that leaves
+  // every card the same room (area) — so the spacing between neighbours looks the same everywhere and
+  // no two ever touch. Each newcomer comes in right beside the symbol and, as it grows, adds its room
+  // there: everything already out is pushed outward by exactly that much (eased, so each arrival is
+  // a visible shove that travels outward through the pile).
+  let after = new Float32Array(M), own = new Float32Array(M), afterAt = -1;                         // after[k]: how much room the cards after k have made so far
+  function room(t) {
+    if (afterAt === t) return; afterAt = t;
+    let acc = 0;
+    for (let k = M - 1; k >= 0; k--) { after[k] = acc; own[k] = PUSH(clamp01((t - bornAt[k]) / PUSH_D)); acc += own[k]; }
+  }
+  const Rpile = Math.sqrt(STEP * STEP * (M + CORE) + symMap0 * symMap0);
+  function pilePos(k, t, symR = symMap0) {
+    let n, e = 1;
+    if (t === Infinity) n = M - 1 - k; else { room(t); n = after[k]; e = own[k]; }
+    // a newcomer slides out from under the symbol into its place (e: 0 → 1) while the room it takes
+    // pushes the others out — so it comes out shoving
+    const r = Math.sqrt(STEP * STEP * (n + CORE * e) + (symR * (0.25 + 0.75 * e)) ** 2), a = k * 2.39996;
+    return { x: Math.cos(a) * r, y: Math.sin(a) * r };
+  }
+  const spiral = (k) => pilePos(k, Infinity); // the finished pile
+  const flow = flowP;
+  // into the map gradually: the drift starts while the last cards are still trickling out and runs
+  // as long as the camera's pull-back, on a gentle in-out curve — one continuous spread, not a cut
+  const HOME_AT = PULL_AT;                          // everyone goes to the map together, from here…
+  const SETTLE = bezier(0.42, 0, 0.3, 1);
+
+  const HOME_LEN = Math.max(0.9, PULL_AT + PULL_S - HOME_AT); // …until the camera is back
+  // which card goes where: each place in the finished pile takes the reference (of the M nearest the
+  // centre) whose map place is nearest the same spot of the map, so the drift to the map is short
   const order = [];
   {
-    const left = refs.map((o) => ({ o, x: o.x - cx, y: o.y - cy }));
+    const left = refs.slice(0, M).map((o) => ({ o, x: o.x - cx, y: o.y - cy }));
     const rMap = Math.max(1, ...left.map((q) => Math.hypot(q.x, q.y)));
-    for (let k = 0; k < N; k++) {
-      const p = spiral(k, N);
+    for (let k = 0; k < M; k++) {
+      const p = spiral(k);
       let best = 0, bs = Infinity;
-      left.forEach((q, i) => { const d = Math.hypot(q.x / rMap - p.x / Rend, q.y / rMap - p.y / Rend); if (d < bs) { bs = d; best = i; } });
+      left.forEach((q, i) => { const d = Math.hypot(q.x / rMap - p.x / Rpile, q.y / rMap - p.y / Rpile); if (d < bs) { bs = d; best = i; } });
       order.push(left.splice(best, 1)[0].o);
     }
   }
+  let count = 0; // cards out so far
+
+  let pileFront = 0; // px from the middle: how far the pile reaches along the slogan's line
 
   function emit(t) {
-    const due = Math.min(N, Math.ceil(N * clamp01((t - POUR_AT) / POUR_S))); // an even stream
-    while (out < N && out < due) {
+    while (out < M && bornAt[out] <= t) {
       const o = order[out], k = out++;
-      const h0 = t + HOME_AFTER, hs = Math.max(1.0, Math.min(HOME_S, PULL_AT + PULL_S - h0)); // in place when the camera is back
-      cards.push({ o, k, tx: o.x - cx, ty: o.y - cy, h0, hs, fx: 0, fy: 0, born: t, g: 0.32, h: 0, px: null, py: null });
+      cards.push({ o, k, tx: o.x - cx, ty: o.y - cy, born: bornAt[k], h: 0, px: null, py: null });
+    }
+    count = out;
+    // the rest of the map: already in its place, coming up round the pile as the camera pulls back
+    if (out === M && M < N && t >= HOME_AT) {
+      for (const o of refs.slice(M)) cards.push({ o, k: -1, rest: true, tx: o.x - cx, ty: o.y - cy, born: HOME_AT, h: 1, g: 0.6, px: null, py: null });
+      out = N;
     }
   }
 
   function step(t, dt) {
-    const C = cam(t), ease = 1 - Math.exp(-dt / TAU), n = out;
+    const C = cam(t);
+    // the room the symbol takes (it is drawn at a set size on screen, so in the pile's units it is
+    // bigger while the camera is close); the pile keeps clear of it
+    const symHpx = (centre.size ? centre.size * 0.32 : 22) + (46 - (centre.size ? centre.size * 0.32 : 22)) * C.k;
+    const symR = ((symHpx * 1000) / 532.7 / 2 + 6) / C.Z;
     const oa = 0.9 + t * 0.55, orb = { x: Math.cos(oa) * ORBIT * C.k, y: Math.sin(oa) * ORBIT * 0.5 * C.k };
+    // 0 in the pile … 1 on the map: the same move curve, the outside setting off a little after the
+    // middle (up to 0.18 s), so the pile stretches as it goes and gathers as it lands
     for (const c of cards) {
-      const p = spiral(c.k, n);
-      c.fx += (p.x - c.fx) * ease; c.fy += (p.y - c.fy) * ease;     // to its place in the pile, braking like the film
-      c.g = 1 - (1 - c.g) * Math.exp(-dt / 0.16);                   // grows out of the symbol
-      c.h = easeInOutCubic(clamp01((t - c.h0) / c.hs));              // 0 in the pile … 1 on the map
-      // where it is in the map's units, then through the camera: on the tilted plane (near = lower = bigger)
-      const wx = c.fx + (c.tx - c.fx) * c.h, wy = c.fy + (c.ty - c.fy) * c.h;
-      const d = 1 / Math.max(0.35, 1 - (wy / (Rend * PLANE)) * C.k); // perspective of the plane, flattening as the camera settles
-      const sq = 1 - (1 - FORESHORTEN) * C.k;
+      const p = c.rest ? { x: c.tx, y: c.ty } : pilePos(c.k, t, symR);
+      c.g = c.rest ? 1 : PUSH(clamp01((t - c.born) / PUSH_D)); // grows out from under the symbol exactly as it pushes the others
+      const far = clamp01(Math.hypot(c.tx, c.ty) / (Rend || 1));
+      const h = c.rest ? 1 : MOVE(clamp01((t - HOME_AT - MOVE_LAG * far) / MOVE_S));
+      // the rest of the map comes up as a wave travelling outward from the pile, each card fading and
+      // growing into its place over 0.9 s — the map spreads out from the pour instead of switching on
+      c.fade = c.rest ? MOVE(clamp01((t - HOME_AT - MOVE_LAG * far) / MOVE_S)) : 1;
+      if (c.rest) c.g = 0.6 + 0.4 * c.fade;
+      c.h = h;
+      const wx = p.x + (c.tx - p.x) * h, wy = p.y + (c.ty - p.y) * h;
+      // through the camera: on the tilted plane (near = lower = bigger), flattening as the camera settles
+      const d = 1; // no perspective: every gap looks the same size (a perspective plane made the near side look sparser)
+      const sq = 1;
       c.S = C.Z * d;
       const par = d - 1;
       c.x = cx + wx * c.S + orb.x * par; c.y = cy + wy * sq * c.S + orb.y * par;
-      c.size = c.o.size * c.g * c.S;
+      c.size = c.o.size * (c.rest ? c.g : c.g + (1 - c.g) * h) * c.S * (FILL + (1 - FILL) * h);
+      c.sq = sq; // the card lies on the plane: foreshortened with it, so neighbours never touch
       c.depth = d; c.vis = true;
     }
+    let reach = 0;
+    for (const c of cards) if (Math.abs(c.y - cy) < c.size / 2 + 30) reach = Math.max(reach, Math.abs(c.x - cx) + c.size / 2);
+    pileFront += (reach - pileFront) * (1 - Math.exp(-(dt || 0.016) / 0.14));
   }
 
+  // Small cards are drawn from a 64 px sprite made off the main thread (motion.js); start them all now
+  prewarm(refs.map((o) => o.n?.img).filter(Boolean));
+
   function drawCard(c, x, y, size, alpha, dpr) {
+    const hy = size * (c.sq ?? 1) / 2; // half height: the card foreshortened with the plane it lies on
     const r = size / 2, cr = size * Math.min(0.15, (c.o.corner || 0) / Math.max(1, c.o.size) || 0.14); // same rounding as the map's card
+    if (size * dpr <= SPRITE_L * 1.15) { // big cards from a 128 px sprite (made when first needed), not the photo clipped every frame
+      const sp = c.o.n?.img ? spriteOf(c.o.n.img, size * dpr <= SPRITE * 1.15 ? SPRITE : SPRITE_L) : null;
+      if (sp) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = clamp01(alpha); ctx.drawImage(sp, x - r, y - hy, size, hy * 2); ctx.globalAlpha = 1; return; }
+    }
     ctx.save(); ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = clamp01(alpha);
-    ctx.beginPath(); ctx.roundRect(x - r, y - r, size, size, cr);
+    ctx.beginPath(); ctx.roundRect(x - r, y - hy, size, hy * 2, cr);
     ctx.fillStyle = opts.grey || "#2a2a2d"; ctx.fill();
     const img = c.o.n.img;
     if (img) {
       ctx.clip();
       const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, sd = Math.min(iw, ih);
-      ctx.drawImage(img, (iw - sd) / 2, (ih - sd) / 2, sd, sd, x - r, y - r, size, size);
+      ctx.drawImage(img, (iw - sd) / 2, (ih - sd) / 2, sd, sd, x - r, y - hy, size, hy * 2);
     }
     ctx.restore();
   }
 
   function draw(t, dt) {
-    const dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1), W = canvas.clientWidth, H = canvas.clientHeight;
     if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = W * dpr; canvas.height = H * dpr; }
     if (t >= POUR_AT) emit(t);
     step(t, dt);
@@ -146,11 +241,17 @@ export function createOpening(canvas, targets, opts = {}) {
     if (lineK > 0) {
       ctx.lineWidth = 1;
       const hubAt = (n) => { const o = byNode.get(n); return o ? { x: cx + (o.x - cx) * C.Z, y: cy + (o.y - cy) * C.Z } : null; };
+      // one path per strength (a thousand separate strokes a frame made the pull-back stutter)
+      const hubs = new Map(), paths = new Map();
       for (const c of cards) for (const par of c.o.n?.parents ?? []) {
-        const h = hubAt(par); if (!h) continue;
-        ctx.strokeStyle = `rgba(255,255,255,${LINE_REF * (c.o.alpha ?? 1) * lineK * clamp01(c.h * 1.4)})`;
-        ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(h.x, h.y); ctx.stroke();
+        let h = hubs.get(par); if (h === undefined) hubs.set(par, (h = hubAt(par)));
+        if (!h) continue;
+        const a = Math.round(LINE_REF * (c.o.alpha ?? 1) * lineK * clamp01(c.h * 1.4) * 400) / 400;
+        if (a <= 0) continue;
+        let p = paths.get(a); if (!p) paths.set(a, (p = new Path2D()));
+        p.moveTo(c.x, c.y); p.lineTo(h.x, h.y);
       }
+      for (const [a, p] of paths) { ctx.strokeStyle = `rgba(255,255,255,${a})`; ctx.stroke(p); }
       for (const par of centre.n?.parents ?? []) {
         const h = hubAt(par); if (!h) continue;
         ctx.strokeStyle = `rgba(255,255,255,${LINE_CENTRE * lineK})`;
@@ -160,17 +261,14 @@ export function createOpening(canvas, targets, opts = {}) {
     for (const c of cards.filter((c) => c.vis).sort((a, b) => a.depth - b.depth)) { // far ones first, near ones on top
       if (Math.abs(c.x - cx) > W + c.size || Math.abs(c.y - cy) > H + c.size) continue; // off screen
       const far = clamp01((1 - c.S / C.Z) / 0.4) * (1 - c.h); // far cards sit back in the dark
-      const a = clamp01((t - c.born) / 0.04) * (c.o.alpha + (1 - c.o.alpha) * (1 - c.h)) * (1 - 0.55 * far), v = c.v;
-      if (v > 80) { // motion blur: copies back along its path, as far as it moved in 1/25 s
-        const m = Math.min(5, Math.ceil(v / 300)), len = Math.min(v / 25, c.size * 2.5), d = Math.hypot(c.dx, c.dy) || 1;
-        for (let j = m; j >= 1; j--) drawCard(c, c.x - (c.dx / d) * len * (j / m), c.y - (c.dy / d) * len * (j / m), c.size, (a * 0.45) / (m + 1), dpr);
-      }
-      drawCard(c, c.x, c.y, c.size, a, dpr);
+      const a = (c.fade ?? 1) * clamp01((t - c.born) / 0.04) * (c.o.alpha + (1 - c.o.alpha) * (1 - c.h)) * (1 - 0.55 * far), v = c.v;
+      // no motion streaks: the film has none — a new file comes in soft (fading up as it grows)
+      drawCard(c, c.x, c.y, c.size, a * (0.35 + 0.65 * (c.g ?? 1)), dpr);
     }
     // the symbol: pops up, kicks as the shower leaves it, and shrinks with the camera into the map's
     // centre card — the same symbol image (white on black, 60% of its width, a touch below the middle)
     // — which fades in round it, so the hand-over is the same picture
-    const pop = easeOutCubic(clamp01(t / LOGO_IN)), kick = 1 + 0.08 * Math.sin(Math.PI * clamp01((t - POUR_AT) / 0.22));
+    const pop = opts.full ? 1 : easeOutCubic(clamp01(t / LOGO_IN)), kick = 1 + 0.08 * Math.sin(Math.PI * clamp01((t - POUR_AT) / 0.22));
     if (centre.n && centre.size) {
       const fin = clamp01((1 - C.k - 0.75) / 0.25); // the last quarter of the pull-back
       if (fin > 0) {
@@ -189,10 +287,133 @@ export function createOpening(canvas, targets, opts = {}) {
     ctx.restore();
   }
 
+  // ---------- the slogan scene (first visit) ----------
+  // One line builds from the middle, element by element, re-centring as it grows: a few references
+  // with the slogan's words between them — "▢ Every ▢ reference, ▢ in ▢ relation. ▢". It holds a
+  // beat to be read; then the AxiA symbol opens up in the middle of the line and shoves the two halves
+  // apart (as the search field does in the Legora film); then the references pour out of the symbol
+  // and push the line away off both sides, and the map forms.
+  const PICK = refs.filter((o) => o.n?.img);
+  const LINE = [];
+  { const words = [["Every", 0], ["reference", 0], ["in", 0], ["relation", 1]]; // 1: the brighter word
+    let k = 0; const img = () => PICK.length ? { kind: "img", o: PICK[k++ % PICK.length] } : null;
+    LINE.push(img()); for (const [w, hi] of words) { LINE.push({ kind: "word", w, hi }); LINE.push(img()); } }
+  const ITEMS = LINE.filter(Boolean);
+  // slow enough to read: a picture comes quickly, a word stays a moment before the next thing
+  const LINE_AT = 0.4, AFTER_IMG = 0.22, AFTER_WORD = 0.5, HOLD = 1.0;
+  const appearAt = []; { let t = LINE_AT; for (const it of ITEMS) { appearAt.push(t); t += it.kind === "word" ? AFTER_WORD : AFTER_IMG; } }
+  const SPLIT_AT = (appearAt[appearAt.length - 1] ?? LINE_AT) + AFTER_WORD + HOLD; // then the symbol opens the line
+  // The push, in chanwoolee.com's move: cubic-bezier(.6,0,.1,1) over 0.44–0.76 s, each element setting
+  // off 30 ms after the one before it — here from the symbol outward, so the shove travels along the line
+  const PUSH_AFTER = 0.12, PUSH_S = 0.56, CASCADE = 0.03, OUT_S = 0.76;
+  const INTRO = opts.full && ITEMS.length ? SPLIT_AT + PUSH_AFTER + PUSH_S + 0.15 : 0;
+  const BURST = OUT_S + 0.2;                                         // the line is shoved off as the pour begins
+  const SOFT = bezier(0.22, 1, 0.36, 1), POP = bezier(0.34, 1.4, 0.44, 1);
+  const SPRING_W = 22, SPRING_Z = 0.82;                               // how each element glides to its place
+  const lineState = ITEMS.map(() => ({ x: 0, v: 0, init: false }));
+  let lineLast = null, lastHw = null;
+
+  function drawRowCard(o, x, y, size, sx, alpha, dpr) {
+    if (alpha <= 0.01 || size < 1) return;
+    const img = o.n?.img, sp = img ? spriteOf(img) : null;
+    ctx.save();
+    ctx.setTransform(dpr * Math.max(0.02, sx), 0, 0, dpr, dpr * x, dpr * y);
+    ctx.globalAlpha = clamp01(alpha);
+    if (sp) ctx.drawImage(sp, -size / 2, -size / 2, size, size);
+    else {
+      ctx.beginPath(); ctx.roundRect(-size / 2, -size / 2, size, size, size * 0.15); ctx.fillStyle = opts.grey || "#2a2a2d"; ctx.fill();
+      if (img) { ctx.clip(); const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, sd = Math.min(iw, ih); ctx.drawImage(img, (iw - sd) / 2, (ih - sd) / 2, sd, sd, -size / 2, -size / 2, size, size); }
+    }
+    ctx.restore();
+  }
+
+  function drawIntro(u, burst = 0) {
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1), W = canvas.clientWidth, H = canvas.clientHeight;
+    if (!burst) {
+      if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = W * dpr; canvas.height = H * dpr; }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = opts.bg || "#000"; ctx.fillRect(0, 0, W, H);
+    }
+    const dt = lineLast == null ? 0 : Math.min(1 / 30, Math.max(0, u - lineLast)); lineLast = u;
+    const fs = Math.round(Math.max(22, Math.min(36, W * 0.026))), size = Math.round(fs * 1.7), gap = Math.round(fs * 0.62);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = `500 ${fs}px ${opts.font || "system-ui, sans-serif"}`;
+    const wOf = (it) => (it.kind === "img" ? size : ctx.measureText(it.w).width);
+    // the line as it stands: the elements out so far, centred (each glides to its place on a spring)
+    const shown = ITEMS.filter((_, k) => appearAt[k] <= u).length;
+    const total = ITEMS.slice(0, shown).reduce((t, it) => t + wOf(it), 0) + gap * Math.max(0, shown - 1);
+    let x0 = cx - total / 2;
+    const physical = u >= SPLIT_AT;
+    // Then the symbol opens in the middle and shoves the two halves apart, each element 30 ms after the
+    // one nearer the symbol (the shove travelling outward), on the move curve; when the pour begins, they
+    // are shoved again, off the screen, the same way.
+    const symHalf = ((46 * 1000) / 532.7) / 2, R1 = symHalf + gap * 0.9;
+    for (let k = 0; k < shown; k++) {
+      const it = ITEMS[k], w = wOf(it), want = x0 + w / 2; x0 += w + gap;
+      const s2 = lineState[k];
+      if (!s2.init) { s2.x = k ? lineState[k - 1].x + wOf(ITEMS[k - 1]) / 2 + gap + w / 2 : want; s2.v = 0; s2.init = true; }
+      if (!physical) for (let i = 0; i < 4; i++) { const h = dt / 4; s2.v += (SPRING_W * SPRING_W * (want - s2.x) - 2 * SPRING_Z * SPRING_W * s2.v) * h; s2.x += s2.v * h; }
+      else if (s2.base == null) { s2.base = s2.x; s2.side = s2.x < cx ? -1 : 1; }
+    }
+    if (physical) {
+      for (const side of [-1, 1]) {
+        const body = [];
+        for (let k = 0; k < shown; k++) if (lineState[k].side === side) body.push(k);
+        body.sort((p, q) => side * (lineState[p].base - lineState[q].base)); // from the symbol outward
+        let ahead = 0;
+        body.forEach((k, j) => {
+          const s2 = lineState[k], far = Math.abs(s2.base - cx) / (W / 2);
+          s2.ahead = ahead; ahead += wOf(ITEMS[k]) + gap;
+          const open = MOVE(clamp01((u - SPLIT_AT - PUSH_AFTER - j * CASCADE) / PUSH_S));
+          const lead = body.length - 1 - j;                                 // moving out, the leading edge (outermost) sets off first, as on chanwoolee.com
+          const off = burst ? MOVE(clamp01((burst * BURST - lead * CASCADE) / OUT_S)) : 0; // a slow start: what moves them first is the pile touching them
+          // once the pour begins, nothing of the line may be inside the pile: each element is pushed
+          // ahead of the pile's edge (and the ones beyond it ahead of that), so they part, never overlap
+          let x = s2.base + side * (R1 * open + W * (0.3 + 0.2 * far) * off);
+          if (burst) { const need = pileFront + gap + wOf(ITEMS[k]) / 2 + (s2.ahead ?? 0); if (side * (x - cx) < need) x = cx + side * need; }
+          s2.x = x;
+          s2.off = off;
+        });
+      }
+    }
+    const hw = 0;
+    if (physical && dt > 0) lastHw = hw;
+    for (let k = 0; k < shown; k++) {
+      const it = ITEMS[k], s2 = lineState[k];
+      // as the pour pushes them they go quickly (0.22 s), so they never sit over a card
+      const age = u - appearAt[k], a = SOFT(clamp01(age / 0.4)) * (burst ? 1 - clamp01(((s2.off ?? 0) - 0.1) / 0.75) : 1); // fades as it is shoved out, on the same move
+      if (it.kind === "img") {
+        const flip = Math.abs(Math.cos((Math.PI / 2) * (1 - SOFT(clamp01(age / 0.45)))));
+        drawRowCard(it.o, s2.x, cy, size * (0.55 + 0.45 * POP(clamp01(age / 0.45))), flip, a, dpr);
+      } else {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.globalAlpha = a; ctx.fillStyle = it.hi ? "#ffffff" : "#a1a1a6";
+        ctx.fillText(it.w, s2.x, cy + (1 - SOFT(clamp01(age / 0.4))) * 8);
+        ctx.globalAlpha = 1;
+      }
+    }
+    if (burst) return;
+    // the symbol, opening up in the middle of the line (a little spring), at the size the pour starts from
+    if (u > SPLIT_AT + PUSH_AFTER) {
+      // it grows exactly as the room opens (the same curve, a touch behind), so it is what does the shoving
+      const e = MOVE(clamp01((u - SPLIT_AT - PUSH_AFTER - 0.02) / PUSH_S)), hh = 46 * e, ww = (hh * 1000) / 532.7;
+      ctx.save();
+      ctx.setTransform((dpr * ww) / 1000, 0, 0, (dpr * hh) / 532.7, dpr * (cx - ww / 2), dpr * (cy - hh / 2));
+      ctx.globalAlpha = clamp01(e * 1.5); ctx.fillStyle = "#fff"; ctx.fill(SYMBOL);
+      ctx.restore();
+    }
+  }
+
+  const sceneT = (e) => (INTRO ? POUR_AT + (e - INTRO) : e);
+
   function loop() {
-    const now = performance.now() / 1000, t = now - start, dt = Math.min(1 / 30, Math.max(0, now - last));
+    const now = performance.now() / 1000, dt = Math.min(1 / 30, Math.max(0, now - last));
     last = now;
+    if (landedAt == null && now - start < INTRO) { drawIntro(now - start); raf = requestAnimationFrame(loop); return; }
+    const t = sceneT(now - start); // after the slogan scene the pour starts at once
     draw(t, dt);
+    if (INTRO && landedAt == null && now - start < INTRO + BURST) drawIntro(now - start, clamp01((now - start - INTRO) / BURST) || 0.001); // the line is shoved off over the pour
     const home = t >= PULL_AT + PULL_S && out >= order.length && cards.every((c) => c.h >= 1);
     if (landedAt == null && (home || t > LAST)) { landedAt = t; opts.onLand?.(); }
     if (landedAt != null) {
@@ -204,7 +425,7 @@ export function createOpening(canvas, targets, opts = {}) {
   raf = requestAnimationFrame(loop);
 
   return {
-    skip() { if (landedAt == null) { const t = performance.now() / 1000 - start; landedAt = t; opts.onLand?.(); } }, // straight to the map
+    skip() { if (landedAt == null) { const t = sceneT(performance.now() / 1000 - start); landedAt = t; opts.onLand?.(); } }, // straight to the map
     stop() { cancelAnimationFrame(raf); },
   };
 }
