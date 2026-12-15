@@ -40,11 +40,11 @@
 }
 .pop-item:hover { background: var(--hi); color: var(--black); }
 .pop-item[aria-current] { background: var(--hi-strong); color: var(--black); }
-.pop-item .muted { margin-left: auto; font-size: 12px; }
-.pop-label { margin: 8px 10px 2px; color: var(--muted); font-size: 11px; }
+.pop-item .muted { margin-left: auto; font-size: 13px; }
+.pop-label { margin: 8px 10px 2px; color: var(--muted); font-size: 13px; }
 .pop-row { display: flex; align-items: center; gap: 2px; }
 .pop-row .pop-item { flex: 1; }
-.pop-open { padding: 0 8px; color: var(--muted); font-size: 12px; text-decoration: none; opacity: 0; }
+.pop-open { padding: 0 8px; color: var(--muted); font-size: 13px; text-decoration: none; opacity: 0; }
 .pop-row:hover .pop-open, .pop-open:focus-visible { opacity: 1; }
 .pop-open:hover { color: var(--black); }
 /* ⌘ K hint inside a search field */
@@ -91,7 +91,7 @@ main.bare { max-width: none; padding: 24px var(--margin); }
 .tool-search input::placeholder { color: var(--muted); }
 .tool-search .suggest { background: #1c1c1e; }
 input.tool-search { padding: 0 12px; border: 0; outline: none; color: var(--black); font-size: 13px; }
-.head-count { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; }
+.head-count { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 13px; }
 .tool:disabled { opacity: 0.4; cursor: default; }
 .page > section { padding-top: 12px; } /* same 12 px as above the header's controls */
 .tool-search input:focus-visible, input.tool-search:focus-visible { outline: none; box-shadow: none; }
@@ -150,7 +150,7 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
 .project-card:hover .cover { box-shadow: 0 0 0 2px var(--focus); }
 .project-card .card-text { padding: 10px 2px 0; }
 .project-card .card-text h2 { font-size: 13px; margin: 0 0 2px; }
-.project-card .card-text p { font-size: 12px; }
+.project-card .card-text p { font-size: 13px; }
 .new-card { display: grid; place-items: center; align-content: center; gap: 6px; aspect-ratio: 16 / 10; width: 100%; border: 1px dashed var(--line); border-radius: 10px; background: none; color: var(--muted); cursor: pointer; font-size: 13px; }
 .new-card:hover { color: var(--black); border-color: var(--muted); }
 .new-project-form { display: grid; gap: 14px; }
@@ -181,7 +181,7 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
 /* AI analysis progress, along the top of every page (AnalysisBar.js) */
 .analysis-bar { position: fixed; inset: 0 0 auto 0; height: 2px; z-index: 60; pointer-events: none; }
 .analysis-fill { position: absolute; inset: 0; background: var(--text, #fff); opacity: .85; transform-origin: left; transition: transform .6s cubic-bezier(.2,.8,.2,1); }
-.analysis-label { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); padding: 3px 10px; font-size: 11px; border-radius: 999px; white-space: nowrap; }
+.analysis-label { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); padding: 3px 10px; font-size: 13px; border-radius: 999px; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) { .analysis-fill { transition: none; } }
 
 /* The map's step-by-step tour (Coach.js), bottom left */
@@ -190,12 +190,12 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
 .coach-mouse { flex: none; opacity: .9; }
 .coach-arrow { animation: coach-nudge 1.2s ease-in-out infinite; }
 .coach-body { flex: 1; min-width: 0; }
-.coach-count { margin: 0 0 2px; font-size: 11px; opacity: .55; font-variant-numeric: tabular-nums; }
+.coach-count { margin: 0 0 2px; font-size: 13px; opacity: .55; font-variant-numeric: tabular-nums; }
 .coach h3 { margin: 0 0 4px; font-size: 15px; }
 .coach p { margin: 0; font-size: 13px; line-height: 1.45; opacity: .8; }
 .coach-tick { color: #7ee2a8; }
 .coach-row { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-.coach-row .btn { font-size: 12px; padding: 6px 12px; }
+.coach-row .btn { font-size: 13px; padding: 6px 12px; }
 .coach-dots { display: flex; gap: 4px; margin-right: auto; }
 .coach-dots i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .2; }
 .coach-dots i.past { opacity: .5; }
@@ -203,3 +203,48 @@ input.tool-search:focus-visible { box-shadow: var(--glass-edge), 0 0 0 3px var(-
 @keyframes coach-in { from { opacity: 0; transform: translateY(12px); } }
 @keyframes coach-nudge { 50% { transform: translateX(3px); } }
 @media (prefers-reduced-motion: reduce) { .coach, .coach-arrow { animation: none; } }
+
+/* ---------- Motion: soft landings and a little spring (after chanwoolee.com) ----------
+   --ease-out  lands softly;  --spring  overshoots a touch and settles;  --move  slow start, long landing */
+:root { --ease-out: cubic-bezier(0.22, 1, 0.36, 1); --spring: cubic-bezier(0.34, 1.4, 0.44, 1); --move: cubic-bezier(0.6, 0, 0.1, 1); }
+
+/* Press: anything you click gives a little, then springs back */
+.btn, .chip, .tool, .view-switch button, .segmented button, .pop-item, .head-menu summary, .coach button {
+  transition: color 0.15s, background-color 0.15s, opacity 0.15s, transform 0.5s var(--spring);
+}
+.btn:active, .chip:active, .tool:active, .view-switch button:active, .segmented button:active, .pop-item:active, .head-menu summary:active, .coach button:active {
+  transform: scale(0.94); transition-duration: 0.12s;
+}
+/* The view knob slides over with a spring, and squashes a little on the way */
+.view-switch::before { transition: transform 0.55s var(--spring); }
+.view-switch:active::before { scale: 0.96 0.9; transition: transform 0.55s var(--spring), scale 0.12s; }
+.view-switch button svg { transition: transform 0.6s var(--spring); }
+.view-switch button[aria-pressed="true"] svg { transform: rotate(-12deg) scale(1.08); }
+/* Display settings: the gear turns as its panel opens */
+.tool.icon svg { transition: transform 0.7s var(--spring); }
+.tune-pick .tool[aria-pressed="true"] svg { transform: rotate(60deg); }
+
+/* Pop-ups come in soft (fade up out of a blur), and their rows follow one after another */
+.pop, .suggest { animation: pop-in 0.42s var(--ease-out) both; transform-origin: top right; }
+.map-dock .pop, .map-dock .suggest { transform-origin: bottom center; }
+.pop > *, .suggest > * { animation: line-in 0.5s var(--ease-out) both; }
+.pop > *:nth-child(2), .suggest > *:nth-child(2) { animation-delay: 26ms; }
+.pop > *:nth-child(3), .suggest > *:nth-child(3) { animation-delay: 52ms; }
+.pop > *:nth-child(4), .suggest > *:nth-child(4) { animation-delay: 78ms; }
+.pop > *:nth-child(5), .suggest > *:nth-child(5) { animation-delay: 104ms; }
+.pop > *:nth-child(6), .suggest > *:nth-child(6) { animation-delay: 130ms; }
+.pop > *:nth-child(n+7), .suggest > *:nth-child(n+7) { animation-delay: 156ms; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(6px) scale(0.98); filter: blur(6px); } }
+@keyframes line-in { from { opacity: 0; transform: translateY(4px); filter: blur(4px); } }
+
+/* Tag chips spring in when chosen */
+.tag-chips > .chip { animation: chip-in 0.5s var(--spring) both; }
+@keyframes chip-in { from { opacity: 0; transform: scale(0.8); } }
+
+/* The tips card arrives with the same spring */
+.coach { animation-timing-function: var(--spring); }
+
+@media (prefers-reduced-motion: reduce) {
+  .pop, .suggest, .pop > *, .suggest > *, .tag-chips > .chip { animation: none; }
+  .btn, .chip, .tool, .view-switch button, .view-switch::before, .tool.icon svg, .view-switch button svg { transition: none; }
+}
