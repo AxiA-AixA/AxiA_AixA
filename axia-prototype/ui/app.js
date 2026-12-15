@@ -173,7 +173,7 @@ async function openSettings() {
   const s = await api("/api/settings");
   chain = s.chain;
   drawChain();
-  ["gemini", "anthropic", "openai"].forEach(p => { $("#k_" + p).value = ""; $("#ks_" + p).textContent = s.keys[p] ? "Saved" : "None"; });
+  ["gemini", "anthropic", "openai"].forEach(p => { $("#k_" + p).value = ""; $("#ks_" + p).textContent = s.keys[p] ? (s.key_store === "keychain" ? "Saved in this computer's keychain" : "Saved") : "None"; });
   $("#mode").value = s.mode; $("#auto").checked = s.auto_tag;
   $("#settings").showModal();
 }
