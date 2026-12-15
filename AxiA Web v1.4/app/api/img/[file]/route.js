@@ -6,9 +6,9 @@ import { AXIA } from "@/lib/axia";
 export async function GET(req, { params }) {
   const file = (await params).file;
   if (!/^[\w.-]+$/.test(file)) return new Response("bad name", { status: 400 });
-  const kind = new URL(req.url).searchParams.has("thumb") ? "thumb" : "img";
+  const sp = new URL(req.url).searchParams, kind = sp.has("thumb") ? "thumb" : "img", w = Number(sp.get("w")) > 400 ? "?w=1200" : "";
   try {
-    const res = await fetch(`${AXIA}/${kind}/${file}`, { signal: AbortSignal.timeout(5000) });
+    const res = await fetch(`${AXIA}/${kind}/${file}${kind === "thumb" ? w : ""}`, { signal: AbortSignal.timeout(5000) });
     if (!res.ok) return new Response("not found", { status: 404 });
     return new Response(res.body, {
       headers: { "content-type": res.headers.get("content-type") ?? "image/jpeg", "cache-control": "public, max-age=31536000, immutable" },

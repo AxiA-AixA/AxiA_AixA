@@ -43,7 +43,7 @@ function Card({ e, onOpen, picked, onSelect, onTags }) {
   return (
     <li className={`lib-card${picked ? " picked" : ""}`}>
       <button className="lib-img" onClick={() => onOpen?.(e)} title={e.title || "Open"}>
-        <img src={e.thumb} alt="" loading="lazy" />
+        <img src={e.thumb} alt="" loading="lazy" width={e.w ?? undefined} height={e.h ?? undefined} />
         {state && <span className="ref-state">{state}</span>}
       </button>
       {onSelect && (

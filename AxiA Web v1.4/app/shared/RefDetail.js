@@ -10,7 +10,7 @@ export default function RefDetail({ entry, onClose, isOn = () => false, onTag, c
         <span>{fieldNames(entry).join(" · ")}</span>
         <button type="button" className="btn" onClick={onClose}>Close ×</button>
       </div>
-      <img src={entry.image} alt={entry.title || "Reference image"} />
+      <img src={entry.large ?? entry.image} alt={entry.title || "Reference image"} data-zoom data-full={entry.image} width={entry.w ?? undefined} height={entry.h ?? undefined} />
       {entry.title && <h2>{entry.title}</h2>}
       {!entry.tags.length && <p>Analysing… tags will appear here.</p>}
       {entry.status === "failed" && <p>Couldn’t analyse this image{/429|quota/i.test(entry.error ?? "") ? ": the AI’s daily limit was reached" : ""}.</p>}

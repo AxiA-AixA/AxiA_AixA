@@ -1,10 +1,12 @@
 import Shell from "./shell/Shell";
 import Analytics from "./shell/Analytics";
+import Lightbox from "./shared/Lightbox";
 import "./globals.css";
 import "./brand.css";
 import "./flow.css";
 import "./library.css";
 import "./shell/shell.css";
+import "./ui-pass.css";
 
 export const metadata = {
   title: "AxiA",
@@ -23,6 +25,7 @@ export default function RootLayout({ children }) {
       <body>
         <Shell>{children}</Shell>
         <Analytics />
+        <Lightbox />
       </body>
     </html>
   );
