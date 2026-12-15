@@ -2,9 +2,12 @@
 // with a small projection of our own (no 3D library). Two views of one space:
 //   3D  the map's disc seen at an angle, in perspective
 //   2D  the same disc seen from straight above
-// Mouse (both views): drag an image (or a tag) to move it; drag empty space, or right-drag, to move the
-// map; middle-drag (or Shift+drag) to turn it in 3D; wheel to zoom; double-click to reset the view.
-// It holds still under the mouse, and turns slowly by itself only when left alone.
+// Mouse: drag an image (or a tag) to move it; wheel to zoom; double-click to reset the view.
+// 2D: drag empty space (or right-drag) to move the map. 3D: the viewing angle is fixed; drag empty
+// space sideways to turn the stack round (the cursor shows a turn arrow there); Shift-, right- or
+// middle-drag, or two fingers on a trackpad, to move it. Click a level's disc to see that
+// level alone. On entering 3D the references rise to their heights while the camera comes down to
+// the side, and the disc sways once to show it turns.
 // Switching between them glides (the space flattens or opens up), it doesn't cut.
 //
 // What it shows (AxiA's own map, laid out as the 2D map always was): the lens (AxiA symbol or project)
@@ -15,22 +18,30 @@
 // (s.holdIntro) until the film hands over.
 import { sizeOf } from "@/lib/graph/thumbs";
 import { step } from "@/lib/graph/layout";
+import { MOVE, SPRITE, sprite as spriteOf } from "./motion";
 
 const HUB_R = 300;      // world units: how far the tags sit from the centre
 const CAM_D = 1250;     // world units: camera distance in 3D
 const CARD = 30;        // world units: a reference's side
 const HUB = 15;         // world units: a tag circle's radius
 const CENTRE = 34;      // world units: the centre image's side
-const PITCH = -0.78, PITCH_MIN = -1.5, PITCH_MAX = -0.12; // looking down at the disc; never from below
+const PITCH = -0.42, PITCH_MIN = -1.5, PITCH_MAX = -0.12; // looking at the stack from low on the side (about 24°), so its levels read as steps; never from below
+const PITCH_TOP = -1.32;  // where the camera starts as 3D opens: from above, then it comes down to PITCH
+const RISE_MS = 900;      // the references rising to their heights as 3D opens (lower levels first)
+const YAW = 0;           // facing the disc square on, the ring's top tag at the top
 const ZOOM_MIN = 0.55, ZOOM_MAX = 3;
-const SPIN = 0.035;     // rad/s in 3D when left alone (and the mouse is elsewhere)
-const IDLE_MS = 4000;
+const SWAY = 0.16, SWAY_MS = 1400; // rad, ms: the disc sways once, the first time 3D opens, to show it turns
+const LEVEL = 62;       // world units: one step up the 3D stack
 const FADE_S = 1.0;     // the map fading in when it opens
 
 const clamp01 = (v) => Math.max(0, Math.min(1, v));
 const easeOut = (v) => 1 - (1 - v) ** 3;
 const easeInOut = (v) => (v < 0.5 ? 4 * v * v * v : 1 - (-2 * v + 2) ** 3 / 2);
 const lerp = (a, b, t) => a + (b - a) * t;
+// The 3D ⇄ 2D move: a slow start, a long soft landing; the outside sets off a little after the
+// middle, so the disc stretches as it goes and gathers as it lands.
+const MOVE_MS = 760, CASCADE_MS = 180;
+const TURN_CURSOR = `url("data:image/svg+xml;utf8,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12a7 7 0 1 1-2.05-4.95" stroke="#000" stroke-width="4"/><path d="M19 4.5v3.5h-3.5" stroke="#000" stroke-width="4"/><path d="M19 12a7 7 0 1 1-2.05-4.95" stroke="#fff" stroke-width="1.8"/><path d="M19 4.5v3.5h-3.5" stroke="#fff" stroke-width="1.8"/></g></svg>')}") 12 12, grab`;
 const lerp3 = (a, b, t) => ({ x: lerp(a.x, b.x, t), y: lerp(a.y, b.y, t), z: lerp(a.z, b.z, t) });
 const len3 = (v) => Math.hypot(v.x, v.y, v.z);
 const ORIGIN = { x: 0, y: 0, z: 0 };
@@ -84,9 +95,18 @@ export function layout(nodes, centre, moved = new Map()) {
 // canvas: the map's canvas. s: the map state (nodes, mouse...). opts: { color(cssVar), tune(), picked(),
 // covered() -> {top, bottom}, onOpen(entry), onHub(hub), onEmpty() }.
 export function createSpace(canvas, s, opts) {
-  const v = { yaw: 0.4, pitch: PITCH, zoom: 1, vyaw: 0, vpitch: 0, lx: 0, ly: 0, px: 0, pz: 0 }; // px/pz: 3D pan
+  const v = { yaw: YAW, pitch: PITCH, zoom: 1, vyaw: 0, vpitch: 0, lx: 0, ly: 0, px: 0, pz: 0, ox: 0, oy: 0 }; // px/pz: 3D pan; ox/oy: screen offset (px) centring the stack
+  let fitO = { x: 0, y: 0 };               // the offset that centres the whole stack (fit3d)
+  let rise = null;                         // 3D opening up: { start, pitchFrom, sway }
+  let swayed = false;                      // the one-time sway has played
+  let hoverLv = null, soloLv = null;       // the level disc under the mouse / the level shown alone
+  let lastSig = "", lastL = null, lastChange = 0, lastDraw = 0, panelW = 0, panelFor = 0; // idle: skip redrawing an unchanged picture
   const flatCam = { zoom: 1, x: 0, y: 0 }; // 2D: zoom, and the world point in the middle
   let flatT = 0, flatWant = 0;             // 0 = 3D, 1 = 2D, eased between
+  let fitted = false;                      // the 3D zoom has been fitted to this layout
+  let flip = null;                         // the 3D ⇄ 2D move in progress: { from, to, start }
+  let dotShown = null, cornerShown = null; // Display sizes, gliding to a new setting rather than jumping
+  const hoverAmt = new Map();              // node -> { x, v }: how far its hover enlargement is (springy)
   let L = null, lastNodes = null, lastHubs = "", wasOn = false, wantPlay = false;
   let intro = null;                        // the fade-in playing: { start }
   let born = new Map();                    // node -> time it joined later (fades in by itself)
@@ -97,12 +117,87 @@ export function createSpace(canvas, s, opts) {
 
   function play() { intro = { start: performance.now() }; born = new Map(); wantPlay = false; v.vyaw = v.vpitch = 0; }
   function reset() {
-    Object.assign(v, { yaw: 0.4, pitch: PITCH, zoom: 1, vyaw: 0, vpitch: 0, px: 0, pz: 0 });
+    Object.assign(v, { yaw: YAW, pitch: PITCH, zoom: 1, vyaw: 0, vpitch: 0, px: 0, pz: 0 });
+    fit3d(); soloLv = null;
     Object.assign(flatCam, { zoom: 1, x: 0, y: 0 });
     lastTouch = 0;
   }
   const clampPitch = (p) => Math.max(PITCH_MIN, Math.min(PITCH_MAX, p));
+  // 3D height: the disc gets a meaning upward. "match": a reference stands one step higher for each
+  // of the view's tags it has, so the stack rises to a peak at the centre — the closest matches on
+  // top, around the AxiA symbol; the tags themselves are the ring on the floor. "newest": oldest on
+  // the floor, newest on top. Levels (with their labels) are drawn as rings in 3D. 2D ignores height.
+  let hFor = null, hgt = new Map(), levels = [];
+  function heights(crit) {
+    if (hFor && hFor.L === L && hFor.crit === crit) return;
+    hFor = { L, crit }; hgt = new Map(); levels = [];
+    if (!L) return;
+    const refs = [...L.info.keys()].filter((n) => !n.hub && n !== L.centre);
+    if (crit === "newest") {
+      // height by date (not rank), a level per month — or per week or day if they all came in a
+      // short while — at most 7 levels: time reads upward
+      const time = (n) => Date.parse(String(n.entry?.added ?? "").replace(" ", "T")) || 0;
+      const ts = refs.map(time).filter(Boolean), t0 = ts.length ? Math.min(...ts) : 0, t1 = ts.length ? Math.max(...ts) : 0;
+      const DAY = 864e5, span = t1 - t0, names = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      const unit = span >= 60 * DAY ? "month" : span >= 14 * DAY ? "week" : "day";
+      const marks = [];
+      if (ts.length) {
+        if (unit === "month") { const d0 = new Date(t0); for (let m = new Date(d0.getFullYear(), d0.getMonth(), 1); +m <= t1; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) marks.push(+m); }
+        else { const d0 = new Date(t0); let m = +new Date(d0.getFullYear(), d0.getMonth(), d0.getDate()); const st = unit === "week" ? 7 * DAY : DAY; for (; m <= t1; m += st) marks.push(m); }
+      }
+      const every = Math.max(1, Math.ceil(marks.length / 7)), shown = marks.filter((_, i) => i % every === 0);
+      const top = Math.max(2, shown.length) * LEVEL, at = (tm) => (span > 0 ? (tm - t0) / span : 0);
+      for (const n of refs) hgt.set(n, -at(time(n) || t0) * top);
+      for (const m of shown) {
+        const d = new Date(m), u = at(Math.max(t0, m));
+        levels.push({ y: -u * top, label: unit === "month" ? `${names[d.getMonth()]} ${d.getFullYear()}` : `${d.getDate()} ${names[d.getMonth()]}`, tone: u });
+      }
+      if (L.centre) hgt.set(L.centre, -top - 50);
+    } else {
+      let max = 1;
+      for (const n of refs) { const k = Math.max(1, n.parents?.length ?? 1); max = Math.max(max, k); hgt.set(n, -(k - 1) * LEVEL); }
+      for (let k = 1; k <= max; k++) levels.push({ y: -(k - 1) * LEVEL, label: k === 1 ? "1 tag" : `${k} tags`, tone: null, step: max > 1 ? (k - 1) / (max - 1) : 1 });
+      if (L.centre) hgt.set(L.centre, -(max - 1) * LEVEL - 50);
+    }
+    // each level's ring: as wide as the references standing on it
+    for (const lv of levels) {
+      let r = 0;
+      for (const n of refs) if (levelOf(hgt.get(n) ?? 0) === lv) { const T = L.info.get(n).T; r = Math.max(r, Math.hypot(T.x, T.z)); }
+      lv.r = r ? r + 24 : 0;
+    }
+    maxH = Math.max(1, ...[...hgt.values()].map((y) => -y));
+  }
+  let maxH = 1;
+  // the level a height belongs to: the highest level at or below it
+  function levelOf(y) { let best = null; for (const lv of levels) if (lv.y >= y - 0.5 && (!best || lv.y < best.y)) best = lv; return best; }
+  // how far each reference has risen (0 → 1) while 3D opens: lower levels first, the top last
+  const risen = (n, now) => {
+    if (!rise) return 1;
+    const lift = maxH > 0 ? -(hgt.get(n) ?? 0) / maxH : 0;
+    return MOVE(clamp01((now - rise.start - 260 * lift) / RISE_MS));
+  };
+  const target = (n, now) => { const T = L.info.get(n).T; return hgt.has(n) ? { x: T.x, y: hgt.get(n) * (now == null ? 1 : risen(n, now)), z: T.z } : T; };
 
+  // 3D: zoom so the whole disc (every card, with a margin) fits the free part of the screen, as big as
+  // it can be. Run when the 3D view is set up: on switching to it, and on reset.
+  function fit3d() {
+    if (!L || !canvas.clientWidth) return;
+    const keep = { zoom: v.zoom, px: v.px, pz: v.pz }, held = intro;
+    v.zoom = 1; v.px = v.pz = 0; v.ox = v.oy = 0; intro = null;
+    const c = { ...camera(), f: 0, flip: null };
+    intro = held;
+    // the stack's bounds on screen (at the view it will settle at), then zoom so they fill the free
+    // part of the screen and shift so they sit in its middle (the stack rises, so it isn't centred)
+    const pitchNow = v.pitch; v.pitch = PITCH; const c2 = { ...camera(), f: 0, flip: null }; v.pitch = pitchNow;
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    heights(opts.tune().height);
+    for (const n of L.info.keys()) { const P = project(target(n), { ...c2, cx: c.cx, cy: c.cy }), m = (CARD * P.k) / 2; x0 = Math.min(x0, P.x - m); x1 = Math.max(x1, P.x + m); y0 = Math.min(y0, P.y - m); y1 = Math.max(y1, P.y + m); }
+    const cov = opts.covered(), free = Math.max(120, c.h - cov.top - cov.bottom);
+    v.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.min((c.w * 0.9) / Math.max(1, x1 - x0), (free * 0.88) / Math.max(1, y1 - y0))));
+    if (!Number.isFinite(v.zoom)) { Object.assign(v, keep); return; }
+    fitO = { x: -((x0 + x1) / 2 - c.cx) * v.zoom, y: -((y0 + y1) / 2 - c.cy) * v.zoom };
+    v.ox = fitO.x; v.oy = fitO.y;
+  }
   // How present a node is (0..1): fading in when the map opens, or when it joins later.
   // After the opening: its lines are already in place (the opening drew them); the tags swell in
   // one after another round the ring. (s after the hand-over)
@@ -123,7 +218,7 @@ export function createSpace(canvas, s, opts) {
     if (intro && !intro.handover) zoom *= lerp(0.94, 1, easeInOut(clamp01((performance.now() - intro.start) / 1000 / (FADE_S * 1.6))));
     const yaw = v.yaw + v.lx, pitch = clampPitch(v.pitch + v.ly);
     return {
-      w, h, cx: w / 2, cy: cov.top + free / 2, f: easeInOut(flatT),
+      w, h, cx: w / 2, cy: cov.top + free / 2, f: flatT, flip, R,
       s3: (base * zoom * (CAM_D + R)) / CAM_D, s2: base * flatCam.zoom,
       cy0: Math.cos(yaw), sy0: Math.sin(yaw), cp: Math.cos(pitch), sp: Math.sin(pitch),
     };
@@ -133,9 +228,15 @@ export function createSpace(canvas, s, opts) {
     const x1 = px * c.cy0 + pz * c.sy0, z1 = -px * c.sy0 + pz * c.cy0;
     const y2 = p.y * c.cp - z1 * c.sp, z2 = p.y * c.sp + z1 * c.cp;
     const k3 = (CAM_D / Math.max(80, CAM_D + z2)) * c.s3;
-    if (c.f <= 0) return { x: c.cx + x1 * k3, y: c.cy + y2 * k3, k: k3, z: z2 };
+    let f = c.f;
+    if (c.flip) { // each point a little behind the one nearer the middle
+      const lag = CASCADE_MS * clamp01(Math.hypot(p.x, p.z) / (c.R * 1.2));
+      f = lerp(c.flip.from, c.flip.to, MOVE(clamp01((performance.now() - c.flip.start - lag) / MOVE_MS)));
+    }
+    const ax = c.cx + v.ox + x1 * k3, ay = c.cy + v.oy + y2 * k3;
+    if (f <= 0) return { x: ax, y: ay, k: k3, z: z2 };
     const fx = c.cx + (p.x - flatCam.x) * c.s2, fy = c.cy + (p.z - flatCam.y) * c.s2; // 2D: the disc from above
-    return { x: lerp(c.cx + x1 * k3, fx, c.f), y: lerp(c.cy + y2 * k3, fy, c.f), k: lerp(k3, c.s2, c.f), z: z2 * (1 - c.f) };
+    return { x: lerp(ax, fx, f), y: lerp(ay, fy, f), k: lerp(k3, c.s2, f), z: z2 * (1 - f) };
   }
 
   // ---------- frame ----------
@@ -145,8 +246,6 @@ export function createSpace(canvas, s, opts) {
     const ctx = canvas.getContext("2d"), dpr = window.devicePixelRatio || 1;
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = w * dpr; canvas.height = h * dpr; }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
 
     // The shown nodes changed: lay out again. A new lens or new tags fades the map in again; single
     // new references fade in by themselves.
@@ -156,17 +255,43 @@ export function createSpace(canvas, s, opts) {
       L = layout(s.nodes, s.centre, moved);
       lastNodes = s.nodes;
       const hubsKey = L.hubs.map((n) => n.id).join("|") + "#" + (L.centre?.id ?? "");
-      if (!wasOn || hubsKey !== lastHubs || !before) wantPlay = true;
+      if (!wasOn || hubsKey !== lastHubs || !before) { wantPlay = true; fitted = false; }
       else for (const n of L.info.keys()) if (!before.has(n)) born.set(n, now);
       lastHubs = hubsKey;
     }
     if (!L || s.holdIntro) return; // the opening film is on top: laid out, waiting
     if (!wasOn) { wasOn = true; wantPlay = true; }
+    if (!fitted) { fit3d(); fitted = true; }
     if (wantPlay && (L.hubs.length || L.refs.length)) play();
     if (intro && now - intro.start > (intro.handover ? 2600 : FADE_S * 1600)) intro = null;
+    // Nothing moving and nothing changed: keep the last picture instead of redrawing ~1,000 cards and
+    // their lines 60 times a second (that is what made the page heavy). A slow heartbeat (4 a second)
+    // still picks up photos that finish loading.
+    {
+      const tn = opts.tune(), pk = opts.picked();
+      const sig = `${w}x${h}@${dpr}|${tn.dot}|${tn.hover}|${tn.corner}|${tn.height}|${pk?.id ?? ""}|${s.mouse ? `${s.mouse.x},${s.mouse.y}` : "-"}|${flatWant}|${soloLv?.label ?? ""}|${v.yaw.toFixed(4)},${v.pitch.toFixed(4)},${v.zoom.toFixed(4)},${v.px.toFixed(1)},${v.pz.toFixed(1)}|${flatCam.zoom.toFixed(4)},${flatCam.x.toFixed(1)},${flatCam.y.toFixed(1)}`;
+      const busy = intro || flip || rise || drag || pinch || hoverAmt.size || born.size || Math.abs(v.vyaw) + Math.abs(v.vpitch) > 1e-5;
+      if (sig !== lastSig || L !== lastL) { lastChange = now; lastSig = sig; lastL = L; }
+      if (!busy && now - lastChange > 1500 && now - lastDraw < 250) return;
+      lastDraw = now;
+    }
 
-    flatT += (flatWant - flatT) * 0.09;
-    if (Math.abs(flatWant - flatT) < 0.002) flatT = flatWant;
+    if (flip) {
+      flatT = lerp(flip.from, flip.to, MOVE(clamp01((now - flip.start) / MOVE_MS)));
+      if (now - flip.start > MOVE_MS + CASCADE_MS) { flatT = flip.to; flip = null; }
+    } else flatT = flatWant;
+    { // Display sizes glide to a new setting (ease-out, about a fifth of a second)
+      const t = opts.tune(), k = 1 - Math.exp(-dt / 0.09);
+      dotShown = dotShown == null ? t.dot : Math.abs(t.dot - dotShown) < 0.01 ? t.dot : dotShown + (t.dot - dotShown) * k;
+      cornerShown = cornerShown == null ? t.corner : Math.abs(t.corner - cornerShown) < 0.01 ? t.corner : cornerShown + (t.corner - cornerShown) * k;
+    }
+    // hover enlargement: grows and shrinks with a soft landing, no bounce (critically damped)
+    for (const n of new Set([...hoverAmt.keys(), ...(hover && !hover.hub ? [hover] : [])])) {
+      const h = hoverAmt.get(n) ?? { x: 0, v: 0 }, want = n === hover ? 1 : 0;
+      for (let i = 0; i < 2; i++) { h.v += (900 * (want - h.x) - 2 * 30 * h.v) * (dt / 2); h.x += h.v * (dt / 2); }
+      h.x = clamp01(h.x);
+      if (!want && Math.abs(h.x) < 0.002 && Math.abs(h.v) < 0.01) hoverAmt.delete(n); else hoverAmt.set(n, h);
+    }
     const flat = flatWant === 1;
 
     // 3D: a little glide after a drag; a slow turn only when left alone with the mouse off the map,
@@ -174,14 +299,40 @@ export function createSpace(canvas, s, opts) {
     if (!drag && !flat) {
       v.yaw += v.vyaw; v.pitch = clampPitch(v.pitch + v.vpitch);
       v.vyaw *= 0.85; v.vpitch *= 0.8;
-      if (!intro && !s.mouse && now - lastTouch > IDLE_MS) v.yaw += SPIN * dt;
+    }
+    // 3D opening up: the camera comes down from above to the side as the references rise, then (the
+    // first time only) the disc sways once — a little turn and back — to show it can be turned
+    if (rise && !flat) {
+      const u = (now - rise.start) / RISE_MS;
+      if (!drag) v.pitch = lerp(rise.pitchFrom, PITCH, MOVE(clamp01(u)));
+      const su = (now - rise.start - RISE_MS * 0.85) / SWAY_MS;
+      v.lx = rise.sway && su > 0 && su < 1 ? SWAY * Math.sin(su * Math.PI * 2) * (1 - su) ** 1.5 : 0;
+      if (u > 1.4 && (!rise.sway || su >= 1)) { rise = null; v.lx = 0; }
+    } else v.lx = 0;
+    // the screen offset: centres the stack, or — with a reference open in 3D — brings it to the
+    // middle of the space left of the panel, so the panel never hides it
+    if (!flat && !drag) {
+      let gx = fitO.x, gy = fitO.y;
+      const pk = opts.picked();
+      if (pk && L.info.has(pk) && cam) {
+        const P = project(cur.get(pk) ?? target(pk, now), cam);
+        if (panelFor !== w) { panelFor = w; panelW = parseFloat(getComputedStyle(canvas).getPropertyValue("--insp-w")) || Math.min(480, Math.max(320, w * 0.3)); } // read once per width, not every frame
+        const panel = panelW;
+        gx = v.ox + ((w - panel - 24) / 2 - P.x); gy = v.oy + (cam.cy - P.y);
+      }
+      const k = 1 - Math.exp(-dt / 0.2);
+      v.ox += (gx - v.ox) * k; v.oy += (gy - v.oy) * k;
     }
 
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
     const c = camera(); cam = c;
     const t = opts.tune(), color = opts.color, picked = opts.picked(), R = L.R;
     const items = [];
+    if (hFor?.crit !== t.height && hFor) fitted = false; // a new height: frame the stack again
+    heights(t.height);
     for (const n of L.info.keys()) {
-      const T = L.info.get(n).T, prev = cur.get(n);
+      const T = target(n, now), prev = cur.get(n);
       const p = prev ? lerp3(prev, T, 0.12) : T; // relayouts glide
       cur.set(n, p);
       if (born.has(n) && now - born.get(n) > 800) born.delete(n);
@@ -191,12 +342,15 @@ export function createSpace(canvas, s, opts) {
     const depth = (z) => 1 - 0.55 * clamp01((z / R + 1) / 2) * (1 - c.f); // nearer: brighter
 
     // Hover: a reference card first (they sit on top), then a tag circle, then the centre.
+    // The card under the mouse is found by its plain size; the one already pointed at keeps its
+    // enlarged size, so it can't flicker between growing and shrinking at its edge.
+    const was = hover;
     hover = null;
     if (s.mouse && !drag?.moved) {
       let best = Infinity;
       for (const it of items) {
         if (it.a < 0.5 || it.n.hub || it.n === L.centre) continue;
-        const half = Math.max(8, size(it, t) / 2 + 2);
+        const half = Math.max(8, (it.n === was ? size(it, t) : size(it, t, true)) / 2 + 2);
         if (Math.abs(it.P.x - s.mouse.x) <= half && Math.abs(it.P.y - s.mouse.y) <= half && it.P.z < best) { best = it.P.z; hover = it.n; }
       }
       if (!hover) for (const it of items) {
@@ -209,23 +363,74 @@ export function createSpace(canvas, s, opts) {
     const linked = new Set();
     if (focus) { linked.add(focus); for (const p of focus.parents ?? []) linked.add(p); for (const it of items) if (it.n.parents?.includes(focus)) linked.add(it.n); }
 
+    // 3D: the levels as faint stacked discs, a little brighter the higher they are (by date: cool at
+    // the bottom, warm at the top), each with its name small at its left edge. Point at one: it
+    // lights up; click it: only that level stays bright. Then thin stems drop from each reference to
+    // the floor, and a soft pillar of light stands under the centre — the axis the stack rises on.
+    hoverLv = null;
+    if (c.f < 0.99 && levels.length > 1) {
+      const ga = (1 - c.f) * (intro && !intro.handover ? 0 : 1), polys = [];
+      const lvs = [...levels].sort((a, b) => b.y - a.y); // floor first
+      for (const lv of lvs) {
+        if (!lv.r) continue;
+        const pts = []; const lift = rise ? MOVE(clamp01((now - rise.start - 260 * (-lv.y / maxH)) / RISE_MS)) : 1;
+        for (let i = 0; i < 48; i++) { const a = (i / 48) * Math.PI * 2; pts.push(project({ x: Math.cos(a) * lv.r, y: lv.y * lift, z: Math.sin(a) * lv.r }, c)); }
+        polys.push({ lv, pts });
+      }
+      if (s.mouse && !drag && !hover) for (let i = polys.length - 1; i >= 0; i--) if (inside(polys[i].pts, s.mouse)) { hoverLv = polys[i].lv; break; }
+      ctx.font = `400 10px ${color("--font")}`; ctx.textAlign = "right"; ctx.lineWidth = 1;
+      for (const { lv, pts } of polys) {
+        const up = lv.tone ?? lv.step ?? 0, rgb = lv.tone != null ? [Math.round(lerp(120, 255, up)), Math.round(lerp(150, 172, up)), Math.round(lerp(255, 120, up))] : [255, 255, 255];
+        const on = soloLv ? soloLv === lv : true, lit = hoverLv === lv ? 1.8 : 1;
+        ctx.beginPath(); pts.forEach((P, i) => (i ? ctx.lineTo(P.x, P.y) : ctx.moveTo(P.x, P.y))); ctx.closePath();
+        ctx.fillStyle = `rgba(${rgb},${(0.006 + 0.016 * up) * lit * (on ? 1 : 0.35) * ga})`; ctx.fill();
+        ctx.strokeStyle = `rgba(${rgb},${(0.07 + 0.08 * up) * lit * (on ? 1 : 0.4) * ga})`; ctx.stroke();
+        const left = pts.reduce((a, b) => (b.x < a.x ? b : a));
+        ctx.fillStyle = `rgba(255,255,255,${0.32 * (on ? 1 : 0.4) * lit * ga})`; ctx.fillText(lv.label, left.x - 8, left.y + 3);
+      }
+      // stems
+      const stems = new Path2D();
+      for (const n of L.info.keys()) {
+        if (n.hub || n === L.centre) continue;
+        const p = cur.get(n); if (!p || p.y > -2) continue;
+        const A = project(p, c), B = project({ x: p.x, y: 0, z: p.z }, c);
+        stems.moveTo(A.x, A.y); stems.lineTo(B.x, B.y);
+      }
+      ctx.strokeStyle = `rgba(255,255,255,${0.09 * ga})`; ctx.stroke(stems);
+      // the pillar under the centre
+      if (L.centre && cur.get(L.centre)) {
+        const top = project(cur.get(L.centre), c), bot = project({ x: 0, y: 0, z: 0 }, c);
+        const g = ctx.createLinearGradient(bot.x, bot.y, top.x, top.y);
+        g.addColorStop(0, "rgba(255,255,255,0)"); g.addColorStop(1, `rgba(255,255,255,${0.22 * ga})`);
+        ctx.strokeStyle = g; ctx.lineCap = "round";
+        ctx.lineWidth = 10; ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.moveTo(bot.x, bot.y); ctx.lineTo(top.x, top.y); ctx.stroke();
+        ctx.lineWidth = 1.5; ctx.globalAlpha = 1; ctx.stroke();
+        ctx.lineCap = "butt"; ctx.lineWidth = 1;
+      }
+    }
+
     // Lines: each reference (and the centre) to its tags. Straight after the opening they are
     // already there, at full strength (the opening brought them up), while the tags swell in.
     ctx.lineWidth = 1;
     const grow = intro?.handover ? (now - intro.start) / 1000 : null;
+    const linePaths = new Map();
     for (const it of items) {
       for (const par of it.n.parents ?? []) {
         const pt = byNode.get(par);
         if (!pt) continue;
         const hot = focus && (it.n === focus || par === focus);
+        if (soloLv && !it.n.hub && it.n !== L.centre && levelOf(hgt.get(it.n) ?? 0) !== soloLv && !hot && c.f < 0.5) continue;
         const a = Math.min(it.a, pt.a) * (hot ? 0.7 : (it.n === L.centre ? 0.12 : 0.07) * depth((it.P.z + pt.P.z) / 2) * (focus ? 0.45 : 1));
         const from = pt.P, to = it.P, k = 1;
         const la = grow != null ? it.a * (hot ? 0.7 : (it.n === L.centre ? 0.12 : 0.07) * depth((it.P.z + pt.P.z) / 2) * (focus ? 0.45 : 1)) : a;
         if (la < 0.005) continue;
-        ctx.strokeStyle = hot ? `rgba(245,245,247,${la})` : `rgba(255,255,255,${la})`;
-        ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k); ctx.stroke();
+        // gathered into one path per colour and strength (a thousand separate strokes a frame stuttered)
+        const key = (hot ? "h" : "n") + Math.round(la * 400);
+        let p = linePaths.get(key); if (!p) linePaths.set(key, (p = { path: new Path2D(), style: hot ? `rgba(245,245,247,${Math.round(la * 400) / 400})` : `rgba(255,255,255,${Math.round(la * 400) / 400})` }));
+        p.path.moveTo(from.x, from.y); p.path.lineTo(from.x + (to.x - from.x) * k, from.y + (to.y - from.y) * k);
       }
     }
+    for (const { path, style } of linePaths.values()) { ctx.strokeStyle = style; ctx.stroke(path); }
 
     // References, tags and the centre, far to near.
     items.sort((a, b) => b.P.z - a.P.z);
@@ -233,7 +438,13 @@ export function createSpace(canvas, s, opts) {
     for (const hub of L.hubs) { hub.rep = hub.kids?.find((k) => k.img && !used.has(k)) ?? hub.kids?.find((k) => k.img); if (hub.rep) used.add(hub.rep); }
     for (const it of items) {
       if (it.a <= 0.01) continue;
-      const dim = focus && !linked.has(it.n) ? 0.35 : 1, alpha = it.a * depth(it.P.z) * dim;
+      let dim = focus && !linked.has(it.n) ? 0.35 : 1;
+      if (!it.n.hub && it.n !== L.centre && c.f < 1 && levels.length > 1) {
+        const up = maxH > 0 ? -(hgt.get(it.n) ?? 0) / maxH : 0;
+        dim *= lerp(0.62 + 0.38 * up, 1, c.f);                                     // 3D: higher reads brighter
+        if (soloLv && levelOf(hgt.get(it.n) ?? 0) !== soloLv) dim *= lerp(0.18, 1, c.f); // one level alone
+      }
+      const alpha = it.a * depth(it.P.z) * dim;
       if (it.n.hub && it.n !== L.centre) drawHub(ctx, it, t, alpha, color);
       else drawCard(ctx, it, t, alpha, it.n === picked || it.n === hover, color);
     }
@@ -255,25 +466,31 @@ export function createSpace(canvas, s, opts) {
       if (hover.entry.title) { ctx.font = `500 13px ${color("--font")}`; ctx.fillStyle = color("--black"); ctx.fillText(hover.entry.title.slice(0, 60), it.P.x, below + 20); }
       if (hover.entry.tags?.length) { ctx.font = `400 11px ${color("--font")}`; ctx.fillStyle = color("--muted"); ctx.fillText(hover.entry.tags.join(" · "), it.P.x, below + 38); }
     }
-    canvas.style.cursor = drag?.moved ? (drag.mode === "move" ? "grabbing" : drag.mode === "pan" ? "move" : "grabbing") : hover ? "pointer" : "default";
+    canvas.style.cursor = drag?.moved ? (drag.mode === "move" ? "grabbing" : drag.mode === "pan" ? "move" : "grabbing") : hover || hoverLv ? "pointer" : !flat ? TURN_CURSOR : "default";
   }
 
   // On-screen size of an item, px.
-  function size(it, t) {
+  function size(it, t, plain = false) {
     const { n, P } = it;
-    if (n === L.centre) return CENTRE * P.k;
+    if (n === L.centre) return CENTRE * P.k * (1 + 0.6 * (1 - flatT)); // the reference point stands out in 3D
     if (n.hub) return Math.max(18, HUB * 2 * P.k) * (intro?.handover ? 0.55 + 0.45 * (it.a ?? 1) : 1); // swells in after the opening
-    const base = CARD * P.k * (t.dot / 15);
-    return n === hover ? Math.max(base, t.hover) : base;
+    const base = CARD * P.k * ((dotShown ?? t.dot) / 15), h = plain ? 0 : hoverAmt.get(n)?.x ?? 0;
+    return h ? base + (Math.max(base, t.hover) - base) * h : base;
   }
 
+  // Small cards come from a ready-made 64 px sprite (motion.js): clipping and resampling a thousand
+  // photos every frame made the map stutter. Big cards, and any whose sprite isn't ready yet, use the photo.
   function drawCard(ctx, it, t, alpha, ring, color) {
-    const { n, P } = it, sz = size(it, t), r = sz / 2, cr = Math.min(t.corner, sz * 0.15);
+    const { n, P } = it, sz = size(it, t), r = sz / 2, cr = Math.min(cornerShown ?? t.corner, sz * 0.15);
     const img = n.img ?? (n === L.centre ? n.kids?.find((k) => k.img)?.img : null); // a project: its first reference
     ctx.globalAlpha = alpha;
-    ctx.fillStyle = color("--grey");
-    ctx.beginPath(); ctx.roundRect(P.x - r, P.y - r, sz, sz, cr); ctx.fill();
-    if (img) { ctx.save(); ctx.beginPath(); ctx.roundRect(P.x - r, P.y - r, sz, sz, cr); ctx.clip(); drawCover(ctx, img, P.x - r, P.y - r, sz); ctx.restore(); }
+    const sp = img && sz * (window.devicePixelRatio || 1) <= SPRITE * 1.15 ? spriteOf(img) : null;
+    if (sp) ctx.drawImage(sp, P.x - r, P.y - r, sz, sz);
+    else {
+      ctx.fillStyle = color("--grey");
+      ctx.beginPath(); ctx.roundRect(P.x - r, P.y - r, sz, sz, cr); ctx.fill();
+      if (img) { ctx.save(); ctx.beginPath(); ctx.roundRect(P.x - r, P.y - r, sz, sz, cr); ctx.clip(); drawCover(ctx, img, P.x - r, P.y - r, sz); ctx.restore(); }
+    }
     if (n === L.centre) { ctx.globalAlpha = alpha * 0.6; ctx.strokeStyle = "rgba(255,255,255,0.3)"; ctx.beginPath(); ctx.roundRect(P.x - r - 5, P.y - r - 5, sz + 10, sz + 10, cr + 5); ctx.stroke(); }
     if (ring) { ctx.globalAlpha = alpha; ctx.strokeStyle = color("--black"); ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(P.x - r - 1, P.y - r - 1, sz + 2, sz + 2, cr + 1); ctx.stroke(); ctx.lineWidth = 1; }
     ctx.globalAlpha = 1;
@@ -295,7 +512,8 @@ export function createSpace(canvas, s, opts) {
   const on = () => s.view3d && !s.holdIntro;
   const touched = () => { lastTouch = performance.now(); };
   const click = () => {
-    if (!hover) return opts.onEmpty();
+    if (!hover && hoverLv && !flatWant) { soloLv = soloLv === hoverLv ? null : hoverLv; return; } // a level alone, or all again
+    if (!hover) { soloLv = null; return opts.onEmpty(); }
     if (hover.entry) return opts.onOpen(hover.entry); // a reference (or the AxiA symbol): open it
     if (hover.hub) opts.onHub(hover);                  // a tag, or a project in the centre
   };
@@ -316,8 +534,17 @@ export function createSpace(canvas, s, opts) {
     contextmenu: (e) => { if (on()) e.preventDefault(); }, // right-drag moves the map
     wheel: (e) => {
       if (!on()) return;
-      e.preventDefault(); touched(); opts.onGesture?.("zoom");
-      const k = Math.exp(-Math.max(-60, Math.min(60, e.deltaY)) * 0.0012);
+      e.preventDefault(); touched();
+      // A trackpad: two fingers slide the map (2D and 3D), a pinch zooms. A mouse wheel zooms.
+      const pinchZoom = e.ctrlKey, wheel = !e.ctrlKey && e.deltaX === 0 && (e.deltaMode === 1 || (Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY)));
+      if (!pinchZoom && !wheel) {
+        opts.onGesture?.("pan");
+        if (flatWant && cam) { flatCam.x += e.deltaX / cam.s2; flatCam.y += e.deltaY / cam.s2; }
+        else { const d = onDisc({ x: v.px, y: 0, z: v.pz })(-e.deltaX, -e.deltaY); v.px -= d.x; v.pz -= d.z; }
+        return;
+      }
+      opts.onGesture?.("zoom");
+      const k = Math.exp(-Math.max(-60, Math.min(60, e.deltaY * (pinchZoom ? 4 : 1))) * 0.0012);
       if (flatWant) zoomFlatAt(local(e), k);
       else v.zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, v.zoom * k));
     },
@@ -336,7 +563,7 @@ export function createSpace(canvas, s, opts) {
       s.mouse = m; frame(); // what is under the pointer right now
       // left on an image or tag: move it; left on empty space or right: move the map; middle or Shift: turn
       const grab = e.button === 0 && !e.shiftKey && hover && hover !== L?.centre ? hover : null;
-      const mode = e.button === 1 || (e.button === 0 && e.shiftKey) ? (flatWant ? "pan" : "turn") : grab ? "move" : "pan";
+      const mode = grab ? "move" : flatWant ? "pan" : e.button === 0 && !e.shiftKey ? "turn" : "pan"; // 3D: drag turns; Shift / right / middle moves
       drag = { ...m, last: m, moved: false, mode, node: grab, button: e.button };
       v.vyaw = v.vpitch = 0;
     },
@@ -365,7 +592,7 @@ export function createSpace(canvas, s, opts) {
       } else if (drag.mode === "pan") {
         if (flatWant && cam) { flatCam.x -= dx / cam.s2; flatCam.y -= dy / cam.s2; }
         else { const d = onDisc({ x: v.px, y: 0, z: v.pz })(dx, dy); v.px -= d.x; v.pz -= d.z; }
-      } else { v.vyaw = dx * 0.0035; v.vpitch = dy * 0.0025; v.yaw += v.vyaw; v.pitch = clampPitch(v.pitch + v.vpitch); } // turn
+      } else { v.vyaw = dx * 0.0035; v.vpitch = 0; v.yaw += v.vyaw; } // turn: left and right only — the angle stays where the stack reads best
       touched();
     },
     pointerup: (e) => {
@@ -390,16 +617,29 @@ export function createSpace(canvas, s, opts) {
     detach,
     unpin() { moved.clear(); lastNodes = null; }, // put everything the user moved back in the layout
     // 2D (true) or 3D (false). While shown, the space glides between them; when first shown, it starts there.
-    setFlat(f) { flatWant = f ? 1 : 0; if (!wasOn) flatT = flatWant; },
+    setFlat(f) {
+      const to = f ? 1 : 0;
+      if (to === flatWant && !flip) return;
+      flatWant = to;
+      if (!wasOn) { flatT = to; flip = null; return; }
+      flip = { from: flatT, to, start: performance.now() };
+      if (!to) { // into 3D: the best view of the whole stack, arrived at by coming down from above as everything rises
+        Object.assign(v, { yaw: YAW, pitch: PITCH, vyaw: 0, vpitch: 0, px: 0, pz: 0 }); fit3d();
+        rise = { start: performance.now() + MOVE_MS * 0.4, pitchFrom: PITCH_TOP, sway: !swayed }; swayed = true;
+        v.pitch = PITCH_TOP; soloLv = null; lastTouch = performance.now();
+      }
+    },
     sleep() { wasOn = false; intro = null; hover = null; drag = null; },
     // Where everything will be when the map shows (screen px on this canvas), for the opening to land
     // its cards on: [{ n, kind: "ref" | "hub" | "centre", x, y, size, corner, alpha }].
     targets() {
       if (!L) return null;
+      if (!fitted) { fit3d(); fitted = true; }
       const saved = intro; intro = null; const c = camera(); intro = saved;
       const t = opts.tune(), R = L.R, depth = (z) => 1 - 0.55 * clamp01((z / R + 1) / 2) * (1 - c.f);
-      return [...L.info].map(([n, I]) => {
-        const P = project(I.T, c), sz = size({ n, P }, t);
+      heights(t.height);
+      return [...L.info].map(([n]) => {
+        const P = project(target(n), c), sz = size({ n, P }, t);
         return { n, kind: n === L.centre ? "centre" : n.hub ? "hub" : "ref", x: P.x, y: P.y, size: sz, corner: Math.min(t.corner, sz * 0.15), alpha: depth(P.z) };
       });
     },
@@ -407,6 +647,16 @@ export function createSpace(canvas, s, opts) {
     // with only the tags, their names and the lines fading in; and no turning for a few seconds.
     handover() { wasOn = true; wantPlay = false; intro = { start: performance.now(), handover: true }; lastTouch = performance.now(); }, // hidden (grid) or held: fades in again when shown
   };
+}
+
+// Is a point inside a polygon (screen px)?
+function inside(pts, m) {
+  let c = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i], b = pts[j];
+    if ((a.y > m.y) !== (b.y > m.y) && m.x < ((b.x - a.x) * (m.y - a.y)) / (b.y - a.y) + a.x) c = !c;
+  }
+  return c;
 }
 
 // An image cropped to a square, centred.
