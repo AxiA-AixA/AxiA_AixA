@@ -34,7 +34,9 @@ const TUNING = [
   { key: "hover", label: "Hover size (px)", min: 20, max: 200, step: 2, value: 72 },
   { key: "corner", label: "Corner radius (px)", min: 0, max: 30, step: 1, value: 8 },
 ];
-const DEFAULTS = Object.fromEntries(TUNING.map((t) => [t.key, t.value]));
+// 3D height: what lifts a reference off the disc (graph/space.js draws the levels)
+const HEIGHTS = [{ key: "match", label: "Tags in common" }, { key: "newest", label: "Newest" }];
+const DEFAULTS = { ...Object.fromEntries(TUNING.map((t) => [t.key, t.value])), height: "match" };
 // The symbol image's library id (sha1 of public/brand/AxiA_Symbol_500.png). Its tags make the ring.
 const SYMBOL_ID = "95fc3d268585a41a";
 // The symbol's library entry: by that id, or (when this copy of the image file differs) the one AxiA added itself.
@@ -42,6 +44,8 @@ const findSymbol = (byId) => byId.get(SYMBOL_ID) ?? [...byId.values()].find((n) 
 const GRID_MAX = 300; // grid cards at most (the closest first)
 const ENOUGH = 10;     // references a lens should show; fewer: ask for one tag fewer
 const POLL_MS = 5000;    // library refresh, so new analysis results move in live
+const ALWAYS_FULL = true; // while the opening is being reviewed: the full film (with the slogan) every time. Set false to show it on the first visit only.
+const SEEN_OPENING = "axia-opening-seen"; // set once the full opening (with the slogan) has played here
 const STORE = "axia-tuning-3d-1"; // new name: the old big-library settings don't carry over
 const FILTERS = "axia-map-view"; // searched terms + map/grid, kept for this browser tab
 // The opening film plays each time the page is loaded (a refresh included), but not when you come
@@ -75,7 +79,7 @@ export default function Graph({ lens }) {
   const [tune, setTune] = useState(DEFAULTS);
   const [panelOpen, setPanelOpen] = useState(false); // the Display settings, opened with ⚙
   // What is shown: sel = searched terms; mode = "map" (3D), "flat" (2D) or "grid".
-  const [view, setView] = useState({ sel: [], mode: "map" });
+  const [view, setView] = useState({ sel: [], mode: "flat" }); // opens in 2D
   const [shownEntries, setShownEntries] = useState([]); // for the grid view
   const [terms, setTerms] = useState([]);        // [[term, count]] among shown images
   const [hits, setHits] = useState(0);
@@ -88,7 +92,7 @@ export default function Graph({ lens }) {
   const [recent, setRecent] = useState([]);        // recent projects, for that list
   const dockRef = useRef(null);
   const spaceRef = useRef(null);                 // the 3D view (graph/space.js)
-  const [opening, setOpening] = useState(false);  // the opening film is playing
+  const [opening, setOpening] = useState(false);  // the opening film is playing: false | "full" (with the slogan) | "short"
   const [tour, setTour] = useState(false);        // the step-by-step tour for someone new (Coach.js)
   const [gesture, setGesture] = useState(null);   // the last thing done on the map, for the tour: { what, at }
   const gestureRef = useRef(() => {}); gestureRef.current = (what) => setGesture({ what, at: performance.now() });
@@ -229,7 +233,7 @@ export default function Graph({ lens }) {
     // Settings are remembered per browser; the view per tab.
     setTune({ ...DEFAULTS, ...readJSON(localStorage, STORE) });
     const saved = readJSON(sessionStorage, FILTERS);
-    if (saved && Array.isArray(saved.sel)) { viewRef.current = { ...viewRef.current, sel: saved.sel, mode: ["grid", "flat"].includes(saved.mode) ? saved.mode : "map" }; setView(viewRef.current); }
+    if (saved && Array.isArray(saved.sel)) { viewRef.current = { ...viewRef.current, sel: saved.sel, mode: ["grid", "flat", "map"].includes(saved.mode) ? saved.mode : "flat" }; setView(viewRef.current); }
     // The opening film: on every page load, not for people who ask for less motion.
     if (!openingPlayed && !matchMedia("(prefers-reduced-motion: reduce)").matches) startOpening();
     else showHint();
@@ -288,10 +292,14 @@ export default function Graph({ lens }) {
 
   // ---------- opening film ----------
   // The map is laid out underneath but waits (s.holdIntro); as the film hands over, it fades in.
-  function startOpening() {
+  // The first visit (per browser) gets the full film, with the slogan; after that just the pour.
+  // Display → Play opening always plays it full.
+  function startOpening(full) {
+    if (ALWAYS_FULL) full = true;
+    if (full === undefined) { try { full = !localStorage.getItem(SEEN_OPENING); localStorage.setItem(SEEN_OPENING, "1"); } catch { full = false; } }
     g.current.holdIntro = true;
-    if (viewRef.current.mode === "grid") { viewRef.current = { ...viewRef.current, mode: "map" }; setView(viewRef.current); }
-    setOpening(true);
+    if (viewRef.current.mode === "grid") { viewRef.current = { ...viewRef.current, mode: "flat" }; setView(viewRef.current); }
+    setOpening(full ? "full" : "short");
   }
   const openingLand = () => { g.current.holdIntro = false; spaceRef.current?.handover(); };
   // where the map will draw everything, in window px: the opening lands its cards there
@@ -439,10 +447,19 @@ export default function Graph({ lens }) {
                     onChange={(e) => setParam(p.key, Number(e.target.value))} />
                 </label>
               ))}
+              <div className="tuning-height">
+                <span>3D height</span>
+                <div className="segmented" role="group" aria-label="3D height">
+                  {HEIGHTS.map((h) => (
+                    <button key={h.key} type="button" aria-pressed={(tune.height ?? "match") === h.key}
+                      onClick={() => { setParam("height", h.key); if (viewRef.current.mode !== "map") changeView({ mode: "map" }); }}>{h.label}</button>
+                  ))}
+                </div>
+              </div>
               <div className="tuning-actions">
                 <button type="button" className="btn" onClick={() => spaceRef.current?.reset()}>Reset view</button>
                 <button type="button" className="btn" title="Display settings back to their defaults" onClick={resetLayout}>Reset</button>
-                <button type="button" className="btn" onClick={() => { setPanelOpen(false); startOpening(); }}>Play opening</button>
+                <button type="button" className="btn" onClick={() => { setPanelOpen(false); startOpening(true); }}>Play opening</button>
                 <button type="button" className="btn" onClick={() => { setPanelOpen(false); setTour(true); }}>Show tips</button>
               </div>
             </section>
@@ -519,7 +536,7 @@ export default function Graph({ lens }) {
         </aside>
       )}
 
-      {opening && <Opening targets={openingTargets} onLand={openingLand} onEnd={openingEnd} />}
+      {opening && <Opening targets={openingTargets} onLand={openingLand} onEnd={openingEnd} full={opening === "full"} />}
       {tour && !opening && view.mode !== "grid" && <Coach mode={view.mode} done={gesture} onClose={() => setTour(false)} />}
 
       {symbolMissing && symbolAdd !== "adding" && (
