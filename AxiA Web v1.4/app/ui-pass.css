@@ -248,3 +248,8 @@ input.note:focus-visible, .fields input:focus-visible, .meta-inputs input:focus-
 /* Opening: Skip, a frosted pill like the dock */
 .opening-skip { position: absolute; right: var(--edge); bottom: 24px; height: 36px; padding: 0 18px; border: 0; border-radius: var(--soft); background: var(--frost); -webkit-backdrop-filter: var(--frost-blur); backdrop-filter: var(--frost-blur); color: var(--lit); font: inherit; font-size: 13px; cursor: pointer; transition: background .2s, color .2s; }
 .opening-skip:hover { background: var(--frost-lit); color: #fff; }
+
+/* Display → 3D axes: one row per direction, the quality picked from a list */
+.tuning-axes { display: grid; gap: 6px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.tuning .tuning-axes label { display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 8px; margin-top: 0; }
+.tuning-axes select { width: 100%; height: 30px; padding: 0 8px; border: 0; border-radius: 8px; background: var(--hi); color: var(--black); font: inherit; font-size: 13px; box-shadow: var(--glass-edge); }
