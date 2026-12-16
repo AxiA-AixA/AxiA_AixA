@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { KIND, countTerms, passes, suggest, termsOf } from "@/lib/graph/terms";
 import { lensTags } from "@/lib/spec";
+import { AXES, AXES_DEFAULT } from "@/lib/graph/axes";
 import { loadThumb } from "@/lib/graph/thumbs";
 import { fetchLibrary } from "@/lib/client/library";
 import { createSpace } from "./graph/space";
@@ -34,9 +35,8 @@ const TUNING = [
   { key: "hover", label: "Hover size (px)", min: 20, max: 200, step: 2, value: 72 },
   { key: "corner", label: "Corner radius (px)", min: 0, max: 30, step: 1, value: 2 }, // 2: the same corner as the rest of the UI (--r)
 ];
-// 3D height: what lifts a reference off the disc (graph/space.js draws the levels)
-const HEIGHTS = [{ key: "match", label: "Tags in common" }, { key: "newest", label: "Newest" }];
-const DEFAULTS = { ...Object.fromEntries(TUNING.map((t) => [t.key, t.value])), height: "match" };
+// 3D axes: which qualities the three directions of the 3D map mean (lib/graph/axes.js)
+const DEFAULTS = { ...Object.fromEntries(TUNING.map((t) => [t.key, t.value])), axes: AXES_DEFAULT };
 // The symbol image's library id (sha1 of public/brand/AxiA_Symbol_500.png). Its tags make the ring.
 const SYMBOL_ID = "95fc3d268585a41a";
 // The symbol's library entry: by that id, or (when this copy of the image file differs) the one AxiA added itself.
@@ -486,14 +486,17 @@ export default function Graph({ lens }) {
                     onChange={(e) => setParam(p.key, Number(e.target.value))} />
                 </label>
               ))}
-              <div className="tuning-height">
-                <span>3D height</span>
-                <div className="segmented" role="group" aria-label="3D height">
-                  {HEIGHTS.map((h) => (
-                    <button key={h.key} type="button" aria-pressed={(tune.height ?? "match") === h.key}
-                      onClick={() => { setParam("height", h.key); if (viewRef.current.mode !== "map") changeView({ mode: "map" }); }}>{h.label}</button>
-                  ))}
-                </div>
+              <div className="tuning-axes">
+                <span>3D axes</span>
+                {[["x", "Across"], ["y", "Up"], ["z", "Depth"]].map(([k, name]) => (
+                  <label key={k}>
+                    <span>{name}</span>
+                    <select value={(tune.axes ?? AXES_DEFAULT)[k]} aria-label={`3D axis: ${name}`}
+                      onChange={(e) => { setParam("axes", { ...AXES_DEFAULT, ...tune.axes, [k]: e.target.value }); if (viewRef.current.mode !== "map") changeView({ mode: "map" }); }}>
+                      {AXES.map((a) => <option key={a.key} value={a.key}>{a.label}</option>)}
+                    </select>
+                  </label>
+                ))}
               </div>
               <div className="tuning-actions">
                 <button type="button" className="btn" onClick={() => spaceRef.current?.reset()}>Reset view</button>
