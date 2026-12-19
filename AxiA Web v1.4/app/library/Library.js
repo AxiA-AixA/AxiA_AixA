@@ -12,6 +12,7 @@ import { changeTags, SHOWCASE_TAG, withUserTags } from "../shared/tags";
 import RefGrid from "../shared/RefGrid";
 import RefDetail from "../shared/RefDetail";
 import HeadTools from "../shell/HeadTools";
+import LibraryTabs from "./LibraryTabs";
 
 const POLL_MS = 4000;
 // The Show filter: which references are listed.
@@ -80,7 +81,7 @@ export default function Library() {
     if (!file) return;
     setMsg("Importing Instagram JSON… a large file can take a few minutes.");
     try {
-      const res = await fetch("/api/library/import", { method: "POST", headers: { "content-type": "application/json" }, body: await file.text() });
+      const res = await fetch(`/api/library/import?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "content-type": "application/json" }, body: await file.text() });
       const d = await res.json();
       setMsg(d.error ?? `Added ${d.added} from Instagram (${d.new} new${d.failed ? `, ${d.failed} failed: usually expired thumbnail links` : ""}). AxiA is tagging them.`);
     } catch { setMsg("Couldn't import that file. Check that it's the extension's JSON and that AxiA is running."); }
@@ -117,6 +118,8 @@ export default function Library() {
         <input id="page-search" className="tool-search glass" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search tags, titles or sites" aria-label="Search the library" />
         <span className="muted head-count">{shown.length === lib.items.length ? `${lib.items.length} references` : `${shown.length} of ${lib.items.length}`}</span>
       </HeadTools>
+
+      <LibraryTabs on="all" />
 
       {!lib.online && <p className="notice glass">The AI analyser (axia-prototype) is off. Open <code>Axia-실행-Mac.command</code> in the axia-prototype folder, then refresh.</p>}
 

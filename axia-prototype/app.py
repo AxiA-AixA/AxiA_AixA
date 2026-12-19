@@ -136,6 +136,7 @@ THUMBS = DATA / "thumbs"  # small copies for grids and the map, made on first re
 LIB = DATA / "library.json"
 SETTINGS = DATA / "settings.json"
 COURT = DATA / "court.json"
+IMPORTS = DATA / "imports.json"  # what each link or JSON file brought in (see "import history")
 LOCK = threading.Lock()
 Q = queue.Queue()
 STATUS = {"working": "", "note": ""}
@@ -634,8 +635,10 @@ def add_arena_block(url):
     return [add_from_url(src, page_url=f"https://www.are.na/block/{m.group(1)}", title=b.get("title") or b.get("generated_title") or "", source="arena")]
 
 
-def add_from_link(url):
-    """붙여넣은 링크 처리: 이미지 주소 / 핀 / 보드 / Are.na / Behance·Dribbble 프로젝트 / 일반 페이지(대표 이미지)."""
+def add_from_link(url, info=None):
+    """붙여넣은 링크 처리: 이미지 주소 / 핀 / 보드 / Are.na / Behance·Dribbble 프로젝트 / 일반 페이지(대표 이미지).
+    info (a dict) is filled in for the import history: title, and for a board or channel url, follow, keys."""
+    info = {} if info is None else info
     url = url.strip()
     if not re.match(r"https?://", url):
         raise ValueError("Enter a link starting with http")
@@ -646,14 +649,14 @@ def add_from_link(url):
         return [add_image(data, image_url=url, page_url=url)]
     is_board = "pinterest." in final and not re.search(r"/pin/\d+", final) and re.search(r"pinterest\.[^/]+/[^/]+/[^/?#]+/?", final)
     if is_board:
-        found = add_pinterest_board_rss(final)
+        found = add_followed("pinterest", final, info)
         if found:
             return found
         raise ValueError("This board can't be read from the link alone. Open the board and use the extension's 'Send this whole board'.")
-    found = add_arena_channel(final)
+    found = add_followed("arena", final, info) if ARENA_CHANNEL.search(final) else []
     if found:
         return found
-    title = meta(page, "og:title") or meta(page, "og:description")
+    title = info["title"] = meta(page, "og:title") or meta(page, "og:description")
     many = behance_images(page) if "behance.net" in final else dribbble_images(page) if "dribbble.com" in final else []
     if many:
         found = add_many(many, final, title, platform_of(final))
@@ -672,61 +675,179 @@ def add_from_link(url):
         return [add_from_url(meta(page, "og:image"), page_url=final, title=title)]
 
 
-def add_pinterest_board_rss(board_url):
-    """공개 보드는 RSS(최근 핀 일부)로 가져와 봐요. 막혀 있으면 빈 목록."""
-    rss = board_url.split("?")[0].rstrip("/") + ".rss"
-    try:
-        data, ctype, _ = fetch(rss)
-    except Exception:
-        return []
-    text = data.decode("utf-8", errors="ignore")
-    out = []
+# Boards and channels: what they hold now, as (title, [(image url, page url, title, key)]). `key` names
+# the same picture every time it is listed, so a later check only downloads what is new.
+ARENA_CHANNEL = re.compile(r"are\.na/(?!block/)[^/]+/([^/?#]+)")
+
+
+def pinterest_board(url):
+    """공개 보드는 RSS로 읽어요 (최근 핀 25개쯤)."""
+    text = fetch(url.split("?")[0].rstrip("/") + ".rss")[0].decode("utf-8", errors="ignore")
+    if "<rss" not in text:
+        raise ValueError("Pinterest didn't give this board's feed. Is the board public?")
+    head = re.search(r"<title>(.*?)</title>", text.split("<item>")[0], re.S)
+    jobs = []
     for item in re.findall(r"<item>(.*?)</item>", text, re.S)[:200]:
         link = re.search(r"<link>(.*?)</link>", item)
         img = re.search(r'<img[^>]+src="([^"]+)"', html.unescape(item))
         title = re.search(r"<title>(.*?)</title>", item, re.S)
         if img:
             src = re.sub(r"i\.pinimg\.com/\d+x/", "i.pinimg.com/736x/", img.group(1))
-            try:
-                out.append(add_from_url(src, page_url=link.group(1) if link else board_url, title=html.unescape(title.group(1)) if title else ""))
-            except Exception:
-                pass
-    return out
+            # the feed's pin links change on every request; the picture's address doesn't
+            jobs.append((src, link.group(1) if link else url, html.unescape(title.group(1)) if title else "", src))
+    return html.unescape(head.group(1)).strip() if head else "", jobs
 
 
-def add_arena_channel(url):
-    """Are.na 채널(are.na/사용자/채널)은 공개 API로 모든 블록 이미지를 가져와요. 채널이 아니거나 비공개면 빈 목록."""
-    m = re.search(r"are\.na/(?!block/)[^/]+/([^/?#]+)", url)
-    if not m:
-        return []
-    blocks = []
-    for page in range(1, 11):  # ponytail: 100개씩 최대 1,000블록까지만
-        req = urllib.request.Request(f"https://api.are.na/v2/channels/{m.group(1)}?per=100&page={page}",
-                                     headers={"user-agent": "AxiA/1.0"})  # the API refuses browser-like user agents
-        for attempt in range(3):  # the API fails now and then: try again
-            try:
-                with urllib.request.urlopen(req, timeout=30) as r:
-                    d = json.loads(r.read())
-                break
-            except Exception as e:
-                err = e
-                time.sleep(2)
-        else:
-            print("Are.na page", page, "failed:", err)
+def arena_get(path):
+    req = urllib.request.Request(f"https://api.are.na/v2/{path}", headers={"user-agent": "AxiA/1.0"})  # the API refuses browser-like user agents
+    for attempt in range(3):  # the API fails now and then: try again
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return json.loads(r.read())
+        except Exception:
+            if attempt == 2:
+                raise
+            time.sleep(2)
+
+
+def arena_channel(url):
+    """Are.na 채널(are.na/사용자/채널)은 공개 API로 읽어요. 최신 블록부터."""
+    slug = ARENA_CHANNEL.search(url).group(1)
+    title = arena_get(f"channels/{slug}?per=1").get("title") or ""
+    jobs = []
+    for page in range(1, 11):  # ponytail: 100개씩 최신 1,000블록까지만
+        try:
+            blocks = arena_get(f"channels/{slug}/contents?per=100&page={page}&sort=position&direction=desc").get("contents") or []
+        except Exception as e:
+            if not jobs:
+                raise
+            print("Are.na page", page, "failed:", e)  # keep what came; the next check gets the rest
             break
-        blocks += d.get("contents") or []
-        if not d.get("contents") or len(blocks) >= d.get("length", 0):
+        if not blocks:
             break
-    jobs = [((b.get("image") or {}).get("display", {}).get("url"), f"https://www.are.na/block/{b['id']}", b.get("title") or b.get("generated_title") or "")
-            for b in blocks if b.get("class") != "Channel"]
+        for b in blocks:
+            src = ((b.get("image") or {}).get("display") or {}).get("url")
+            if src and b.get("class") != "Channel":
+                link = f"https://www.are.na/block/{b['id']}"
+                jobs.append((src, link, b.get("title") or b.get("generated_title") or "", link))
+    return title, jobs
 
+
+FOLLOW = {"pinterest": pinterest_board, "arena": arena_channel}
+
+
+def add_jobs(jobs, source):
+    """Download several pictures at once. -> [(key, (item, new))] of the ones that worked."""
     def one(job):
         try:
-            return add_from_url(job[0], page_url=job[1], title=job[2], source="arena")
+            return job[3], add_from_url(job[0], page_url=job[1], title=job[2], source=source)
         except Exception:
             return None
-    with ThreadPoolExecutor(8) as pool:  # 이미지 여러 장을 동시에 받아요
-        return [r for r in pool.map(one, [j for j in jobs if j[0]]) if r]
+    with ThreadPoolExecutor(8) as pool:
+        return [r for r in pool.map(one, jobs) if r]
+
+
+def add_followed(follow, url, info):
+    """Everything on a board or channel; empty if it can't be read."""
+    try:
+        title, jobs = FOLLOW[follow](url)
+    except Exception as e:
+        print(follow, "failed:", e)
+        return []
+    got = add_jobs(jobs, follow)
+    if got:
+        info.update(follow=follow, url=url.split("?")[0].rstrip("/"), title=title, keys=[k for k, _ in got])
+    return [r for _, r in got]
+
+
+# ---------- import history ----------
+# One record per link or JSON file, with the items it brought in. The same link again adds to its record.
+# A Pinterest board or Are.na channel (`follow`) can be kept up to date (`sync`): it is read again when
+# the analyser starts and every hour while it runs. `seen` keeps every picture already taken, so one
+# deleted from the library doesn't come back.
+IMPORTS_LOCK = threading.Lock()
+SYNC_EVERY = 3600
+SYNC_NOW = threading.Event()
+CHECKED = {}  # record id -> when it was last read (time.time()), this run
+
+
+def imports():
+    return jload(IMPORTS, {})
+
+
+def save_imports(d):
+    _backup(IMPORTS)
+    jsave(IMPORTS, d)
+
+
+def now():
+    return time.strftime("%Y-%m-%d %H:%M:%S")
+
+
+def put_items(rec, ids, keys):
+    """Add items to a record, newest first. -> how many it didn't have."""
+    fresh = [i for i in dict.fromkeys(ids) if i not in set(rec["items"])]
+    rec["items"] = fresh + rec["items"]
+    rec["seen"] = list(dict.fromkeys(rec["seen"] + list(keys)))
+    return len(fresh)
+
+
+def record_import(kind, ref, ids, *, title="", url="", follow=None, keys=(), failed=0):
+    rid = hashlib.sha1(f"{kind}:{ref}".encode()).hexdigest()[:12]
+    with IMPORTS_LOCK:
+        d = imports()
+        rec = d.setdefault(rid, {"id": rid, "kind": kind, "added": now(), "items": [], "seen": [], "sync": False})
+        rec.update(title=(title or rec.get("title") or "")[:200], url=url, follow=follow, failed=failed, updated=now())
+        put_items(rec, ids, keys)
+        save_imports(d)
+    return rid
+
+
+def set_sync(rid, on):
+    with IMPORTS_LOCK:
+        d = imports()
+        rec = d.get(rid)
+        if not rec or not rec.get("follow"):
+            raise ValueError("Only a Pinterest board or an Are.na channel can be kept up to date")
+        rec.update(sync=bool(on), error=None)
+        save_imports(d)
+    if on:
+        CHECKED.pop(rid, None)
+        SYNC_NOW.set()  # read it right away
+
+
+def sync_import(rec):
+    got, error = [], None
+    try:
+        _, jobs = FOLLOW[rec["follow"]](rec["url"])
+        seen = set(rec["seen"])
+        got = add_jobs([j for j in jobs if j[3] not in seen], rec["follow"])
+    except Exception as e:
+        error = str(e)[:200]
+    with IMPORTS_LOCK:  # read again: it may have changed meanwhile
+        d = imports()
+        r = d.get(rec["id"])
+        if not r:
+            return
+        r.update(checked=now(), error=error)
+        if put_items(r, [it["id"] for _, (it, _) in got], [k for k, _ in got]):
+            r["updated"] = now()
+        save_imports(d)
+
+
+def sync_worker():
+    while True:
+        SYNC_NOW.clear()
+        try:
+            with IMPORTS_LOCK:
+                recs = [r for r in imports().values() if r.get("sync")]
+            for r in recs:
+                if time.time() - CHECKED.get(r["id"], 0) >= SYNC_EVERY:
+                    CHECKED[r["id"]] = time.time()
+                    sync_import(r)
+        except Exception as e:
+            print("Sync failed:", e)
+        SYNC_NOW.wait(60)
 
 
 # ---------- client words ----------
@@ -919,6 +1040,10 @@ class H(BaseHTTPRequestHandler):
             lib = library()
             items = sorted(lib["items"].values(), key=lambda x: x["added"], reverse=True)
             return self.send({"items": items, "queue": Q.qsize(), "status": STATUS, "fields": list(court().get("fields", {}))})
+        if p == "/api/imports":  # import history, the last changed first
+            with IMPORTS_LOCK:
+                recs = sorted(imports().values(), key=lambda r: r["updated"], reverse=True)
+            return self.send({"imports": [{k: v for k, v in r.items() if k != "seen"} for r in recs]})
         if p == "/api/cropped":  # 확장 프로그램: 잘린 인스타 이미지 목록
             return self.send({"items": cropped_instagram()})
         if p == "/api/settings":
@@ -956,21 +1081,34 @@ class H(BaseHTTPRequestHandler):
                         errs.append(str(e)[:80])
                 return self.send({"ok": True, "added": ok, "new": new, "failed": len(errs), "errors": errs[:5]})
             if p == "/api/add_link":
-                res = add_from_link(data["url"])
+                info = {}
+                res = add_from_link(data["url"], info)
+                link = info.get("url") or data["url"].strip()
+                if res:
+                    record_import("link", link, [it["id"] for it, _ in res], title=info.get("title") or res[0][0].get("title") or "",
+                                  url=link, follow=info.get("follow"), keys=info.get("keys", ()))
                 return self.send({"ok": True, "added": len(res), "new": sum(1 for _, n in res if n), "ids": [it["id"] for it, _ in res]})
+            if p == "/api/imports":  # keep a board or channel up to date, or stop: {id, sync}
+                set_sync(data["id"], data.get("sync"))
+                return self.send({"ok": True})
             if p == "/api/import_json":  # 인스타 수집 확장(v0.2)에서 내보낸 JSON
                 items = data.get("items", data)
                 items = list(items.values()) if isinstance(items, dict) else items
                 ok = new = fail = 0
+                ids = []
                 for x in items:
                     try:
                         url = x.get("thumbUrl") or x.get("thumb") or x.get("image_url")
                         page = x.get("url") or (f"https://www.instagram.com/p/{x['shortcode']}/" if x.get("shortcode") else "")
                         it, isnew = add_from_url(url, page, x.get("caption", "")[:120] if isinstance(x.get("caption"), str) else "", "instagram")
+                        ids.append(it["id"])
                         ok += 1
                         new += isnew
                     except Exception:
                         fail += 1
+                if ids:
+                    name = urllib.parse.parse_qs(u.query).get("name", [""])[0]
+                    record_import("json", hashlib.sha1(raw).hexdigest(), ids, title=name or "Instagram JSON", failed=fail)
                 return self.send({"ok": True, "added": ok, "new": new, "failed": fail})
             if p == "/api/settings":
                 st = jload(SETTINGS, {})
@@ -1028,6 +1166,7 @@ def main():
     threading.Thread(target=backfill_colors, daemon=True).start()
     threading.Thread(target=backfill_sizes, daemon=True).start()
     threading.Thread(target=words_worker, daemon=True).start()
+    threading.Thread(target=sync_worker, daemon=True).start()
     srv = ThreadingHTTPServer(("127.0.0.1", a.port), H)
     url = f"http://localhost:{a.port}"
     print(f"Axia 실행 중 → {url}\n보관 위치: {DATA}\n이 창을 닫으면 Axia가 꺼져요 (Chrome 확장 '보내기'도 이 창이 켜져 있어야 돼요)")
